@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FairPoint.Api/FairPoint.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FairPoint.Api.Tests/FairPoint.Api.Tests.csproj" />
+  </Folder>
+</Solution>
