@@ -1,6 +1,7 @@
 using FairPoint.Api.Data;
 using FairPoint.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using FairPoint.Api.Features.Auth;
 using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Court;
@@ -29,7 +30,7 @@ public static class CourtEndpoints
 
         var auth = g.MapGroup("").RequireAuthorization();
         auth.MapPost("/cases", Todo);                                       // post a verdict: name, topic, days, partner consent
-        auth.MapPost("/cases/{no:int}/vote", Todo).RequireRateLimiting("vote"); // A or B, final; returns the split
+        auth.MapPost("/cases/{no:int}/vote", Todo).RequireRateLimiting("vote").RequireAuthorization(AuthEndpoints.VerifiedPolicy); // A or B, final; returns the split
         auth.MapGet("/cases/{no:int}/result", Todo);                        // 403 until voted or closed
         auth.MapPost("/cases/{no:int}/report", Todo);                       // 3 reports hide the case
         auth.MapGet("/me/stats", Todo);

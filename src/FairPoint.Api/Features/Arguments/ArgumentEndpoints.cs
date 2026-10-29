@@ -2,6 +2,7 @@ using System.Security.Claims;
 using FairPoint.Api.Common;
 using FairPoint.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using FairPoint.Api.Features.Auth;
 using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Arguments;
@@ -12,7 +13,7 @@ public static class ArgumentEndpoints
     {
         var g = app.MapGroup("/api/arguments").WithTags("Arguments").RequireAuthorization();
 
-        g.MapPost("/", Todo);                                       // checks consent + quota, then queues the job
+        g.MapPost("/", Todo).RequireAuthorization(AuthEndpoints.VerifiedPolicy); // checks consent + quota, then queues the job
         g.MapPut("/{id:guid}/upload", Todo).RequireRateLimiting("upload"); // resumable, in parts
         g.MapPost("/{id:guid}/chunks/{seq:int}", Todo);             // one 30-second live chunk
         g.MapPost("/{id:guid}/stop", Todo);                         // end live recording, start final pass

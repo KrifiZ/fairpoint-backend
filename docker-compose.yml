@@ -15,7 +15,7 @@ services:
       Email__ConnectionString: ${ACS_EMAIL_CONNECTION_STRING}
       Stripe__SecretKey: ${STRIPE_SECRET_KEY}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET}
-    volumes: [media:/data/media]
+    volumes: [media:/data/media, keys:/data/keys]
     depends_on: [postgres, stt]
 
   postgres:
@@ -41,4 +41,5 @@ services:
 
 volumes:
   media:
+  keys:
   pgdata:

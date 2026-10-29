@@ -1,23 +1,233 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.RateLimiting;
+using FairPoint.Api.Data;
+using FairPoint.Api.Domain;
+using FairPoint.Api.Features.Me;
+using FairPoint.Api.Features.Notifications;
+using Hangfire;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Auth;
 
+public record RegisterRequest(string DisplayName, string Email, string Password, bool AgeConfirmed, bool TermsAccepted, bool ProductUpdates);
+public record LoginRequest(string Email, string Password, bool RememberMe);
+public record CodeRequest(string Code);
+public record EmailRequest(string Email);
+public record ResetPasswordRequest(string Email, string Token, string Password);
+
 public static class AuthEndpoints
 {
+    // Unverified accounts can sign in but not start an argument or vote.
+    public const string VerifiedPolicy = "verified";
+    public const string TermsVersion = "2026-10-29";
+
+    static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(15);
+    static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(45);
+    const int MaxAttempts = 5;
+
+    // ponytail: in-memory, so the 3-an-hour cap is per API instance; move to Redis if we scale out.
+    static readonly PartitionedRateLimiter<string> ForgotLimiter = PartitionedRateLimiter.Create<string, string>(email =>
+        RateLimitPartition.GetFixedWindowLimiter(email, _ => new FixedWindowRateLimiterOptions { PermitLimit = 3, Window = TimeSpan.FromHours(1) }));
+
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/auth").WithTags("Auth").RequireRateLimiting("auth");
 
-        g.MapPost("/register", Todo);              // name, email, password, 18+ and terms ticks; sends 6-digit code
-        g.MapPost("/verify-email", Todo);          // check the 6-digit code (15 min, 5 attempts)
-        g.MapGet("/verify-email", Todo);           // ?token= from the email's button
-        g.MapPost("/verify-email/resend", Todo);   // once every 45 s
-        g.MapPut("/email", Todo);                  // "Wrong email? Change it" before verification
-        g.MapPost("/login", Todo);                 // cookie session, "Keep me logged in" = persistent cookie
-        g.MapPost("/logout", Todo);
+        g.MapPost("/register", async (RegisterRequest req, UserManager<User> users, SignInManager<User> signIn, AppDbContext db, IBackgroundJobClient jobs, IDataProtectionProvider dp, IConfiguration cfg) =>
+        {
+            if (!req.AgeConfirmed || !req.TermsAccepted) return Problem(400, "Confirm you're 18 or older and accept the Terms.");
+            var name = req.DisplayName?.Trim() ?? "";
+            if (name.Length is 0 or > 50) return Problem(400, "Tell us what to call you, up to 50 characters.");
+
+            var now = DateTimeOffset.UtcNow;
+            var user = new User
+            {
+                UserName = req.Email, Email = req.Email, DisplayName = name,
+                AgeConfirmedAt = now, TermsAcceptedAt = now, TermsVersion = TermsVersion, ProductUpdatesOptIn = req.ProductUpdates,
+            };
+            var result = await users.CreateAsync(user, req.Password ?? "");
+            if (!result.Succeeded) return IdentityProblem(result);
+
+            await SendCodeAsync(user, db, jobs, dp, cfg);
+            await signIn.SignInAsync(user, isPersistent: true);
+            return Results.Created("/api/me", MeResponse.From(user));
+        }).Produces<MeResponse>(StatusCodes.Status201Created);
+
+        g.MapPost("/verify-email", async (CodeRequest req, ClaimsPrincipal p, UserManager<User> users, AppDbContext db) =>
+        {
+            var user = (await users.GetUserAsync(p))!;
+            if (user.EmailVerifiedAt is not null) return Results.Ok(MeResponse.From(user));
+
+            var now = DateTimeOffset.UtcNow;
+            var code = await LatestCodeAsync(db, user.Id);
+            if (code is null || code.UsedAt is not null || code.ExpiresAt < now) return Problem(400, "That code has expired. Send a new one.");
+            if (code.Attempts >= MaxAttempts) return Problem(400, "Too many tries. Send a new code.");
+
+            if (code.CodeHash != Hash(req.Code ?? ""))
+            {
+                code.Attempts++;
+                await db.SaveChangesAsync();
+                var left = MaxAttempts - code.Attempts;
+                return Problem(400, left > 0 ? $"That code doesn't match. {left} {(left == 1 ? "try" : "tries")} left." : "Too many tries. Send a new code.");
+            }
+
+            code.UsedAt = now;
+            MarkVerified(user, now);
+            await db.SaveChangesAsync();
+            return Results.Ok(MeResponse.From(user));
+        }).RequireAuthorization().Produces<MeResponse>();
+
+        // The email's "Verify my email" button. Works without a session, then lands on the verify page.
+        g.MapGet("/verify-email", async (string token, AppDbContext db, IDataProtectionProvider dp) =>
+        {
+            Guid codeId;
+            try { codeId = Guid.Parse(LinkProtector(dp).Unprotect(token)); }
+            catch (Exception e) when (e is CryptographicException or FormatException) { return Results.Redirect("/verify"); }
+
+            var now = DateTimeOffset.UtcNow;
+            if (await db.OneTimeCodes.FirstOrDefaultAsync(c => c.Id == codeId && c.UsedAt == null && c.ExpiresAt > now) is { } code)
+            {
+                code.UsedAt = now;
+                var user = await db.Users.SingleAsync(u => u.Id == code.UserId);
+                if (user.EmailVerifiedAt is null) MarkVerified(user, now);
+                await db.SaveChangesAsync();
+            }
+            return Results.Redirect("/verify");
+        });
+
+        g.MapPost("/verify-email/resend", async (ClaimsPrincipal p, UserManager<User> users, AppDbContext db, IBackgroundJobClient jobs, IDataProtectionProvider dp, IConfiguration cfg) =>
+        {
+            var user = (await users.GetUserAsync(p))!;
+            if (user.EmailVerifiedAt is not null) return Results.NoContent();
+
+            var last = await LatestCodeAsync(db, user.Id);
+            if (last is not null && last.ExpiresAt - CodeLifetime > DateTimeOffset.UtcNow - ResendAfter)
+                return Problem(429, "Wait a few seconds before asking for a new code.");
+
+            await SendCodeAsync(user, db, jobs, dp, cfg);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
+        // "Wrong email? Change it", only before verification. Sends a fresh code to the new address.
+        g.MapPut("/email", async (EmailRequest req, ClaimsPrincipal p, UserManager<User> users, AppDbContext db, IBackgroundJobClient jobs, IDataProtectionProvider dp, IConfiguration cfg) =>
+        {
+            var user = (await users.GetUserAsync(p))!;
+            if (user.EmailVerifiedAt is not null) return Problem(400, "Your email is already verified.");
+
+            // Plain update, not SetEmailAsync: that rotates the security stamp and would log this session out.
+            user.Email = req.Email;
+            user.UserName = req.Email;
+            var result = await users.UpdateAsync(user);
+            if (!result.Succeeded) return IdentityProblem(result);
+
+            await SendCodeAsync(user, db, jobs, dp, cfg);
+            return Results.Ok(MeResponse.From(user));
+        }).RequireAuthorization().Produces<MeResponse>();
+
+        g.MapPost("/login", async (LoginRequest req, UserManager<User> users, SignInManager<User> signIn) =>
+        {
+            var user = await users.FindByEmailAsync(req.Email ?? "");
+            if (user is null || user.ClosingAt is not null) return Problem(401, "That email and password don't match.");
+
+            var result = await signIn.PasswordSignInAsync(user, req.Password ?? "", req.RememberMe, lockoutOnFailure: true);
+            if (result.IsLockedOut) return Problem(423, "Too many tries. Your account is locked for 15 minutes.");
+            return result.Succeeded ? Results.Ok(MeResponse.From(user)) : Problem(401, "That email and password don't match.");
+        }).Produces<MeResponse>();
+
+        g.MapPost("/logout", async (SignInManager<User> signIn) =>
+        {
+            await signIn.SignOutAsync();
+            return Results.NoContent();
+        });
+
         g.MapGet("/external/{provider}", Todo);    // google | apple
         g.MapPost("/login-link", Todo);            // court: one-time link that also creates the account
-        g.MapPost("/forgot-password", Todo);       // same answer whether or not the email exists
-        g.MapPost("/reset-password", Todo);        // optional: log out all other devices
+
+        // Same answer whether or not the email exists.
+        g.MapPost("/forgot-password", async (EmailRequest req, UserManager<User> users, IBackgroundJobClient jobs, IConfiguration cfg) =>
+        {
+            var email = req.Email?.Trim() ?? "";
+            using var lease = ForgotLimiter.AttemptAcquire(email.ToUpperInvariant());
+            if (lease.IsAcquired && await users.FindByEmailAsync(email) is { ClosingAt: null } user)
+            {
+                if (await users.HasPasswordAsync(user))
+                {
+                    var token = await users.GeneratePasswordResetTokenAsync(user);
+                    var link = $"{cfg["App:BaseUrl"]}/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}";
+                    SendEmail(jobs, user.Email!, "Reset your FairPoint password",
+                        $"""<p>Someone asked to reset your password.</p><p><a href="{link}">Choose a new password</a></p><p>The link works for 30 minutes. If it wasn't you, ignore this email.</p>""");
+                }
+                else
+                {
+                    SendEmail(jobs, user.Email!, "Signing in to FairPoint",
+                        $"""<p>Your account has no password. Sign in with the Google or Apple button you used before.</p><p><a href="{cfg["App:BaseUrl"]}/login">Go to login</a></p>""");
+                }
+            }
+            return Results.NoContent();
+        });
+
+        // Resetting rotates the security stamp, so every existing session is logged out.
+        g.MapPost("/reset-password", async (ResetPasswordRequest req, UserManager<User> users, IBackgroundJobClient jobs) =>
+        {
+            var user = await users.FindByEmailAsync(req.Email ?? "");
+            if (user is null || user.ClosingAt is not null) return Problem(400, "This reset link is invalid or has expired.");
+
+            var result = await users.ResetPasswordAsync(user, req.Token ?? "", req.Password ?? "");
+            if (!result.Succeeded)
+                return result.Errors.Any(e => e.Code == "InvalidToken") ? Problem(400, "This reset link is invalid or has expired.") : IdentityProblem(result);
+
+            await users.SetLockoutEndDateAsync(user, null);
+            await users.ResetAccessFailedCountAsync(user);
+            SendEmail(jobs, user.Email!, "Your FairPoint password was changed",
+                "<p>Your password was just changed and every device was logged out.</p><p>If this wasn't you, reset your password again right away.</p>");
+            return Results.NoContent();
+        });
     }
+
+    static IResult Problem(int status, string detail) => Results.Problem(detail: detail, statusCode: status);
+
+    static IResult IdentityProblem(IdentityResult result) =>
+        result.Errors.Any(e => e.Code is "DuplicateEmail" or "DuplicateUserName")
+            ? Problem(409, "That email already has an account.")
+            : Results.ValidationProblem(result.Errors.GroupBy(e => e.Code).ToDictionary(e => e.Key, e => e.Select(x => x.Description).ToArray()));
+
+    static void MarkVerified(User user, DateTimeOffset now)
+    {
+        user.EmailVerifiedAt = now;
+        user.EmailConfirmed = true;
+    }
+
+    // ponytail: plain SHA-256 of a 6-digit code; the 5 attempts and 15 minutes are what protect it.
+    static string Hash(string code) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
+
+    static IDataProtector LinkProtector(IDataProtectionProvider dp) => dp.CreateProtector("verify-email-link");
+
+    static Task<OneTimeCode?> LatestCodeAsync(AppDbContext db, Guid userId) =>
+        db.OneTimeCodes.Where(c => c.UserId == userId && c.Purpose == CodePurpose.VerifyEmail)
+            .OrderByDescending(c => c.ExpiresAt).FirstOrDefaultAsync();
+
+    // A new code replaces every older one, so a code sent to a mistyped address stops working.
+    static async Task SendCodeAsync(User user, AppDbContext db, IBackgroundJobClient jobs, IDataProtectionProvider dp, IConfiguration cfg)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await db.OneTimeCodes.Where(c => c.UserId == user.Id && c.Purpose == CodePurpose.VerifyEmail && c.UsedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedAt, now));
+
+        var code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6");
+        var row = new OneTimeCode { Id = Guid.NewGuid(), UserId = user.Id, Purpose = CodePurpose.VerifyEmail, CodeHash = Hash(code), ExpiresAt = now + CodeLifetime };
+        db.OneTimeCodes.Add(row);
+        await db.SaveChangesAsync();
+
+        var link = $"{cfg["App:BaseUrl"]}/api/auth/verify-email?token={Uri.EscapeDataString(LinkProtector(dp).Protect(row.Id.ToString()))}";
+        SendEmail(jobs, user.Email!, $"{code} is your FairPoint code",
+            $"""<p>Your code is <b>{code}</b>. It works for 15 minutes.</p><p><a href="{link}">Verify my email</a></p>""");
+    }
+
+    static void SendEmail(IBackgroundJobClient jobs, string to, string subject, string html) =>
+        jobs.Enqueue<EmailSender>(s => s.SendAsync(to, subject, html));
 }

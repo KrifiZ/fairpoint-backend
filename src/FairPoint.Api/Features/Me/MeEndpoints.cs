@@ -7,6 +7,11 @@ using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Me;
 
+public record MeResponse(Guid Id, string DisplayName, string Email, DateTimeOffset? EmailVerifiedAt, string Plan)
+{
+    public static MeResponse From(User u) => new(u.Id, u.DisplayName, u.Email!, u.EmailVerifiedAt, u.Plan.ToString());
+}
+
 public static class MeEndpoints
 {
     public const int FreeArgumentsPerMonth = 3;
@@ -17,8 +22,8 @@ public static class MeEndpoints
 
         g.MapGet("/", async (ClaimsPrincipal p, AppDbContext db) =>
             await db.Users.Where(u => u.Id == p.UserId())
-                .Select(u => new { u.Id, u.DisplayName, u.Email, u.EmailVerifiedAt, Plan = u.Plan.ToString() })
-                .FirstOrDefaultAsync() is { } me ? Results.Ok(me) : Results.NotFound());
+                .Select(u => new MeResponse(u.Id, u.DisplayName, u.Email!, u.EmailVerifiedAt, u.Plan.ToString()))
+                .FirstOrDefaultAsync() is { } me ? Results.Ok(me) : Results.NotFound()).Produces<MeResponse>();
 
         g.MapDelete("/", Todo); // close account: hidden at once, deleted by a daily job within 30 days
 
