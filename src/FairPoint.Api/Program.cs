@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 using Anthropic;
 using FairPoint.Api.Data;
 using FairPoint.Api.Domain;
@@ -12,7 +12,11 @@ using FairPoint.Api.Features.Processing;
 using FairPoint.Api.Hubs;
 using Hangfire;
 using Hangfire.PostgreSql;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using FairPoint.Api.Common;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using Scalar.AspNetCore;
@@ -31,14 +35,24 @@ builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString).U
 builder.Services.AddIdentity<User, IdentityRole<Guid>>(o =>
     {
         o.User.RequireUniqueEmail = true;
+        o.User.AllowedUserNameCharacters = ""; // UserName is the email, any character an email allows is fine
+        // Design: length only (10+), the register page shows a strength bar.
         o.Password.RequiredLength = 10;
         o.Password.RequireNonAlphanumeric = false;
+        o.Password.RequireDigit = false;
+        o.Password.RequireLowercase = false;
+        o.Password.RequireUppercase = false;
         o.Lockout.MaxFailedAccessAttempts = 5;
         o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
     })
     .AddEntityFrameworkStores<AppDbContext>()
     .AddDefaultTokenProviders();
 builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromMinutes(30));
+// A password reset rotates the security stamp; other sessions drop within this interval.
+builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(5));
+// Cookies and email links are signed with these keys, so they must survive a redeploy.
+if (cfg["Storage:KeysPath"] is { Length: > 0 } keysPath)
+    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysPath));
 builder.Services.ConfigureApplicationCookie(o =>
 {
     o.Cookie.Name = "fp_session";
@@ -50,23 +64,41 @@ builder.Services.ConfigureApplicationCookie(o =>
     o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
 });
 var auth = builder.Services.AddAuthentication();
+// Providers call back under /api, the only path nginx and the Vite proxy forward to the API.
 if (cfg["Auth:Google:ClientId"] is { Length: > 0 })
-    auth.AddGoogle(o => { o.ClientId = cfg["Auth:Google:ClientId"]!; o.ClientSecret = cfg["Auth:Google:ClientSecret"]!; });
-if (cfg["Auth:Apple:ClientId"] is { Length: > 0 })
-    auth.AddApple(o =>
+    auth.AddGoogle(o =>
     {
-        o.ClientId = cfg["Auth:Apple:ClientId"]!;
-        o.TeamId = cfg["Auth:Apple:TeamId"]!;
-        o.KeyId = cfg["Auth:Apple:KeyId"]!;
-        o.UsePrivateKey(_ => builder.Environment.ContentRootFileProvider.GetFileInfo(cfg["Auth:Apple:PrivateKeyPath"]!));
+        o.ClientId = cfg["Auth:Google:ClientId"]!;
+        o.ClientSecret = cfg["Auth:Google:ClientSecret"]!;
+        o.CallbackPath = "/api/auth/signin-google";
+        o.ClaimActions.MapJsonKey(AuthEndpoints.EmailVerifiedClaim, "email_verified");
     });
 
+builder.Services.AddAuthorizationBuilder().AddPolicy(AuthEndpoints.VerifiedPolicy, p => p.RequireAssertion(async ctx =>
+{
+    // Checked in the database, not a cookie claim, so verifying on another device counts at once.
+    if (ctx.Resource is not HttpContext http || ctx.User.Identity?.IsAuthenticated != true) return false;
+    var userId = ctx.User.UserId();
+    return await http.RequestServices.GetRequiredService<AppDbContext>().Users.AnyAsync(u => u.Id == userId && u.EmailVerifiedAt != null);
+}));
+
+// Each limit counts per signed-in user, or per IP when signed out.
+static RateLimitPartition<string> PerCaller(HttpContext ctx, int permits) => RateLimitPartition.GetFixedWindowLimiter(
+    ctx.User.Identity?.Name ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "",
+    _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1) });
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddFixedWindowLimiter("auth", l => { l.PermitLimit = 10; l.Window = TimeSpan.FromMinutes(1); });
-    o.AddFixedWindowLimiter("upload", l => { l.PermitLimit = 120; l.Window = TimeSpan.FromMinutes(1); });
-    o.AddFixedWindowLimiter("vote", l => { l.PermitLimit = 30; l.Window = TimeSpan.FromMinutes(1); });
+    o.AddPolicy("auth", ctx => PerCaller(ctx, 10));
+    o.AddPolicy("upload", ctx => PerCaller(ctx, 120));
+    o.AddPolicy("vote", ctx => PerCaller(ctx, 30));
+});
+// The API sits behind nginx and is not published on its own, so the forwarded client IP can be trusted.
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
 });
 
 // Queue: Hangfire on PostgreSQL, running inside the API process for now.
@@ -111,6 +143,7 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference();
 }
 
+app.UseForwardedHeaders();
 app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -130,6 +163,7 @@ app.MapNotificationEndpoints();
 app.MapBillingEndpoints();
 
 RecurringJob.AddOrUpdate<ProcessingJobs>("cleanup-stale-media", j => j.CleanupStaleMedia(), Cron.Hourly());
+RecurringJob.AddOrUpdate<AuthJobs>("delete-unverified-accounts", j => j.DeleteUnverifiedAsync(CancellationToken.None), Cron.Daily());
 
 app.Run();
 

@@ -26,7 +26,7 @@ public class NotificationService(AppDbContext db, IHubContext<LiveHub> live)
 
 // Run as a Hangfire job so a failed send retries without blocking processing.
 // Never put transcript or script text in an email.
-public class EmailSender(IConfiguration config, ILogger<EmailSender> log)
+public class EmailSender(IConfiguration config, IHostEnvironment env, ILogger<EmailSender> log)
 {
     readonly EmailClient? _client = config["Email:ConnectionString"] is { Length: > 0 } cs ? new EmailClient(cs) : null;
 
@@ -36,6 +36,8 @@ public class EmailSender(IConfiguration config, ILogger<EmailSender> log)
         {
             // ponytail: no ACS connection string in dev -> log instead of send.
             log.LogInformation("Email (not sent, no ACS configured) to {To}: {Subject}", to, subject);
+            // Dev only: shows verification codes and reset links in the console.
+            if (env.IsDevelopment()) log.LogInformation("{Html}", html);
             return;
         }
         await _client.SendAsync(WaitUntil.Started, config["Email:From"] ?? "hello@fairpoint.app", to, subject, html);
