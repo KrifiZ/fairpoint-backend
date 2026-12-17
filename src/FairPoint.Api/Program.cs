@@ -12,6 +12,7 @@ using FairPoint.Api.Features.Processing;
 using FairPoint.Api.Hubs;
 using Hangfire;
 using Hangfire.PostgreSql;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -63,15 +64,14 @@ builder.Services.ConfigureApplicationCookie(o =>
     o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
 });
 var auth = builder.Services.AddAuthentication();
+// Providers call back under /api, the only path nginx and the Vite proxy forward to the API.
 if (cfg["Auth:Google:ClientId"] is { Length: > 0 })
-    auth.AddGoogle(o => { o.ClientId = cfg["Auth:Google:ClientId"]!; o.ClientSecret = cfg["Auth:Google:ClientSecret"]!; });
-if (cfg["Auth:Apple:ClientId"] is { Length: > 0 })
-    auth.AddApple(o =>
+    auth.AddGoogle(o =>
     {
-        o.ClientId = cfg["Auth:Apple:ClientId"]!;
-        o.TeamId = cfg["Auth:Apple:TeamId"]!;
-        o.KeyId = cfg["Auth:Apple:KeyId"]!;
-        o.UsePrivateKey(_ => builder.Environment.ContentRootFileProvider.GetFileInfo(cfg["Auth:Apple:PrivateKeyPath"]!));
+        o.ClientId = cfg["Auth:Google:ClientId"]!;
+        o.ClientSecret = cfg["Auth:Google:ClientSecret"]!;
+        o.CallbackPath = "/api/auth/signin-google";
+        o.ClaimActions.MapJsonKey(AuthEndpoints.EmailVerifiedClaim, "email_verified");
     });
 
 builder.Services.AddAuthorizationBuilder().AddPolicy(AuthEndpoints.VerifiedPolicy, p => p.RequireAssertion(async ctx =>

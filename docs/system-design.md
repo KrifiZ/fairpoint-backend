@@ -18,7 +18,7 @@ FairPoint is a web app where a couple records, uploads or pastes an argument and
 | Participants | Exactly two people |
 | Target users | Couples |
 | Verdict | Fair arguing on four criteria (on topic, listening, consistency, respect), each scored 0 to 10; not fact-checking |
-| Accounts | Only the recorder needs one. Email and password, Google or Apple. A 6-digit code verifies the email |
+| Accounts | Only the recorder needs one. Email and password, or Google. A 6-digit code verifies the email |
 | Consent | "We both agree" box on every argument; a second "my partner agreed" box before posting to the court |
 | Public court | Case name, topic and a 3, 7 or 14-day voting window. Names become Partner A / Partner B |
 | Voting | Logged-in users only, one vote per account, final once cast. The crowd split and AI verdict unlock after voting |
@@ -33,7 +33,7 @@ Seven containers and one media volume run on one VPS under Docker Compose. Those
 
 &#91;embedded content: FairPoint architecture · one VPS, two outside services\]
 
-The job worker can start inside the API process (Hangfire server) and move to its own container when load grows. It pushes progress to the browser through the API's SignalR hubs. Two outside services are not drawn. The API calls Stripe for Checkout and the customer portal, and receives its webhooks. It also talks to Google and Apple for sign-in.
+The job worker can start inside the API process (Hangfire server) and move to its own container when load grows. It pushes progress to the browser through the API's SignalR hubs. Two outside services are not drawn. The API calls Stripe for Checkout and the customer portal, and receives its webhooks. It also talks to Google for sign-in.
 
 ## Processing pipeline
 
@@ -101,12 +101,12 @@ The AI step makes two calls to Claude Sonnet 5.5, each returning structured JSON
 
 ## Data model
 
-The data lives in PostgreSQL with EF Core. Login, password reset and Google/Apple sign-in use ASP.NET Core Identity's own tables, which are not listed below. Transcript, script and verdict are stored as JSONB, because they are always read whole and their shape will change while the prompts are tuned. No audio, video or raw chat text is ever stored in the database.
+The data lives in PostgreSQL with EF Core. Login, password reset and Google sign-in use ASP.NET Core Identity's own tables, which are not listed below. Transcript, script and verdict are stored as JSONB, because they are always read whole and their shape will change while the prompts are tuned. No audio, video or raw chat text is ever stored in the database.
 
 | Table | Key fields | Notes |
 | --- | --- | --- |
-| users | id, display\_name, email, email\_verified\_at, password\_hash (null for Google/Apple-only), age\_confirmed\_at, terms\_accepted\_at, terms\_version, product\_updates\_opt\_in, plan, closing\_at | Extends Identity's user. closing\_at is set when the account is closed; a job deletes everything within 30 days |
-| user\_logins | user\_id, provider (google or apple), provider\_key | Identity's external login table |
+| users | id, display\_name, email, email\_verified\_at, password\_hash (null for Google-only), age\_confirmed\_at, terms\_accepted\_at, terms\_version, product\_updates\_opt\_in, plan, closing\_at | Extends Identity's user. closing\_at is set when the account is closed; a job deletes everything within 30 days |
+| user\_logins | user\_id, provider (google), provider\_key | Identity's external login table |
 | one\_time\_codes | user\_id, purpose (verify\_email, login\_link), code\_hash, expires\_at, used\_at, attempts | 6-digit email code lasts 15 minutes, max 5 attempts. Login link lasts 15 minutes. Password reset uses Identity's token, valid 30 minutes |
 | arguments | id, owner\_id, source (record, upload or text), title, language (auto or a code), status, duration\_sec, message\_count, speaker\_a\_name, speaker\_b\_name, consent\_at, email\_when\_done, post\_after\_verdict, media\_deleted\_at, error, created\_at, done\_at | Status: Uploading, Queued, Transcribing, Labelling, Writing, Scoring, Done, Failed, Flagged |
 | recording\_chunks | argument\_id, seq, received\_at, status, text\_json | Live recordings only; audio deleted after the final pass |
@@ -130,7 +130,7 @@ The API is REST under `/api`, plus two SignalR hubs so the browser never polls. 
 | POST | /api/auth/verify-email/resend | Resend the code (once every 45 seconds) |
 | PUT | /api/auth/email | "Wrong email? Change it" before verification |
 | POST | /api/auth/login, /api/auth/logout | Cookie session; "Keep me logged in" makes the cookie persistent |
-| GET | /api/auth/external/{google or apple} | Start Google or Apple sign-in; the callback creates or links the account |
+| GET | /api/auth/external/google | Start Google sign-in; the callback creates or links the account |
 | POST | /api/auth/login-link | Court login: email a one-time login link that also creates the account |
 | POST | /api/auth/forgot-password | Always answers the same way, whether or not the email exists; sends a 30-minute reset link |
 | POST | /api/auth/reset-password | New password, with an option to log out all other devices |
@@ -173,7 +173,7 @@ Only the person who records needs an account, and the partner never does. Sign-i
 - **Register:** name, email and password. A strength bar is shown and the minimum is 10 characters. Two required ticks, "I'm 18 or older" and "I agree to the Terms and Privacy Policy", are stored with a timestamp and the terms version. Product updates are an optional opt-in.
 - **Verify email:** a 6-digit code is emailed. It lasts 15 minutes and allows 5 attempts, with a resend button every 45 seconds. The email also has a "Verify my email" button that signs a one-time token. The user can fix a wrong email before verifying. An unverified account can sign in but cannot start an argument or vote.
 - **Log in:** email and password, with "Keep me logged in", which makes the cookie persistent. Five failed tries lock the account for 15 minutes.
-- **Google and Apple:** OpenID Connect sign-in. The first sign-in creates the account with the email already verified. These accounts have no password, so forgot-password points them back to the same button.
+- **Google:** OpenID Connect sign-in (no Apple, see [ADR 0001](adr/0001-no-apple-sign-in.md)). The first sign-in creates the account with the email already verified. These accounts have no password, so forgot-password points them back to the same button.
 - **Login link:** the court's "Log in to vote" sends a one-time link that lasts 15 minutes. The same link creates an account for a new email, and voting doesn't use the monthly argument quota.
 - **Forgot and reset password:** the reply is always "If this email has an account, a link is on its way". The reset link lasts 30 minutes. Saving a new password can log out all other devices by rotating Identity's security stamp, and a confirmation email is always sent.
 - **Close account:** the account is hidden at once. A daily job deletes its arguments, scripts, verdicts and court cases within 30 days, as the Terms say.
@@ -284,7 +284,7 @@ The estimated cost is about €36 a month for the server plus about $0.06 per ar
 
 - Passwords are hashed with Identity's default (PBKDF2). Codes, login links and reset tokens are stored only as hashes and are single-use.
 - Rate limits cover register, login, code checks (5 per code), resend (45 seconds), forgot-password (3 an hour per email) and votes. Forgot-password never reveals whether an email exists.
-- Google and Apple sign-in validate the ID token and link only to a verified email.
+- Google sign-in links only to an email Google marks as verified.
 - Court responses never include real names, the owner id or the split before the caller votes. The anonymised copy is made once at posting, so later renames don't leak.
 - Stripe webhooks are checked with the signing secret and processed once per event id.
 
@@ -300,5 +300,5 @@ The estimated cost is about €36 a month for the server plus about $0.06 per ar
 1. Benchmark faster-whisper and diarization on the target VPS with a 15-minute two-person recording.
 2. Set up the repo, CI/CD and metrics, then build the upload pipeline end to end: API, queue, speech-to-text service, AI step, results page.
 3. Add live recording with 30-second chunks and the progress indicator.
-4. Add accounts (register, verify, login, Google and Apple, login link, forgot and reset password), quota and the notifications bell and page. Then build the public court: posting, docket, voting, results, owner page, closing and reporting.
+4. Add accounts (register, verify, login, Google, login link, forgot and reset password), quota and the notifications bell and page. Then build the public court: posting, docket, voting, results, owner page, closing and reporting.
 5. Add Pro with Stripe Checkout, the portal and webhooks, then the safety review, Terms and Privacy review by a lawyer, and launch.
