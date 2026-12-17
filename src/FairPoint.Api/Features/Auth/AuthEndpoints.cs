@@ -7,6 +7,7 @@ using FairPoint.Api.Domain;
 using FairPoint.Api.Features.Me;
 using FairPoint.Api.Features.Notifications;
 using Hangfire;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,8 @@ public static class AuthEndpoints
     // Unverified accounts can sign in but not start an argument or vote.
     public const string VerifiedPolicy = "verified";
     public const string TermsVersion = "2026-10-29";
+    public const string EmailVerifiedClaim = "email_verified";
+    const string ExternalFailed = "/login?error=external";
 
     static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(15);
     static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(45);
@@ -145,7 +148,57 @@ public static class AuthEndpoints
             return Results.NoContent();
         });
 
-        g.MapGet("/external/{provider}", Todo);    // google | apple
+        // google: a full-page redirect to the provider, which returns via /signin-{provider} to /external/callback.
+        g.MapGet("/external/{provider}", async (string provider, SignInManager<User> signIn) =>
+        {
+            var scheme = (await signIn.GetExternalAuthenticationSchemesAsync())
+                .FirstOrDefault(s => s.Name.Equals(provider, StringComparison.OrdinalIgnoreCase));
+            if (scheme is null) return Results.Redirect(ExternalFailed);
+            return Results.Challenge(signIn.ConfigureExternalAuthenticationProperties(scheme.Name, "/api/auth/external/callback"), [scheme.Name]);
+        });
+
+        g.MapGet("/external/callback", async (HttpContext http, SignInManager<User> signIn, UserManager<User> users) =>
+        {
+            var info = await signIn.GetExternalLoginInfoAsync();
+            await http.SignOutAsync(IdentityConstants.ExternalScheme);
+            if (info is null) return Results.Redirect(ExternalFailed);
+
+            var user = await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey);
+            if (user is null)
+            {
+                // Link or create only on an email Google says is verified.
+                var email = info.Principal.FindFirstValue(ClaimTypes.Email);
+                var verified = string.Equals(info.Principal.FindFirstValue(EmailVerifiedClaim), "true", StringComparison.OrdinalIgnoreCase);
+                if (email is null || !verified) return Results.Redirect(ExternalFailed);
+
+                var now = DateTimeOffset.UtcNow;
+                user = await users.FindByEmailAsync(email);
+                if (user is null)
+                {
+                    // Continuing with Google counts as the 18+ and terms ticks; the buttons say so.
+                    user = new User
+                    {
+                        UserName = email, Email = email, DisplayName = DisplayName(info.Principal, email),
+                        AgeConfirmedAt = now, TermsAcceptedAt = now, TermsVersion = TermsVersion,
+                    };
+                    MarkVerified(user, now);
+                    if (!(await users.CreateAsync(user)).Succeeded) return Results.Redirect(ExternalFailed);
+                }
+                else if (user.EmailVerifiedAt is null)
+                {
+                    // Anyone could have registered this address without owning it, so their password goes before we link.
+                    await users.RemovePasswordAsync(user);
+                    MarkVerified(user, now);
+                    await users.UpdateAsync(user);
+                }
+                if (!(await users.AddLoginAsync(user, info)).Succeeded) return Results.Redirect(ExternalFailed);
+            }
+
+            if (user.ClosingAt is not null || await users.IsLockedOutAsync(user)) return Results.Redirect(ExternalFailed);
+            await signIn.SignInAsync(user, isPersistent: true);
+            return Results.Redirect("/arguments");
+        });
+
         g.MapPost("/login-link", Todo);            // court: one-time link that also creates the account
 
         // Same answer whether or not the email exists.
@@ -165,7 +218,7 @@ public static class AuthEndpoints
                 else
                 {
                     SendEmail(jobs, user.Email!, "Signing in to FairPoint",
-                        $"""<p>Your account has no password. Sign in with the Google or Apple button you used before.</p><p><a href="{cfg["App:BaseUrl"]}/login">Go to login</a></p>""");
+                        $"""<p>Your account has no password. Sign in with the Google button you used before.</p><p><a href="{cfg["App:BaseUrl"]}/login">Go to login</a></p>""");
                 }
             }
             return Results.NoContent();
@@ -187,6 +240,12 @@ public static class AuthEndpoints
                 "<p>Your password was just changed and every device was logged out.</p><p>If this wasn't you, reset your password again right away.</p>");
             return Results.NoContent();
         });
+    }
+
+    static string DisplayName(ClaimsPrincipal p, string email)
+    {
+        var name = p.FindFirstValue(ClaimTypes.Name) ?? p.FindFirstValue(ClaimTypes.GivenName) ?? email.Split('@')[0];
+        return name.Length > 50 ? name[..50] : name;
     }
 
     static IResult Problem(int status, string detail) => Results.Problem(detail: detail, statusCode: status);
