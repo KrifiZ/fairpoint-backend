@@ -236,6 +236,12 @@ public static class AuthEndpoints
 
             await users.SetLockoutEndDateAsync(user, null);
             await users.ResetAccessFailedCountAsync(user);
+            // The reset link came by email, so it proves the address as well as a code would.
+            if (user.EmailVerifiedAt is null)
+            {
+                MarkVerified(user, DateTimeOffset.UtcNow);
+                await users.UpdateAsync(user);
+            }
             SendEmail(jobs, user.Email!, "Your FairPoint password was changed",
                 "<p>Your password was just changed and every device was logged out.</p><p>If this wasn't you, reset your password again right away.</p>");
             return Results.NoContent();

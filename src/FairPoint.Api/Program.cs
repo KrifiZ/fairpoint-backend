@@ -163,6 +163,7 @@ app.MapNotificationEndpoints();
 app.MapBillingEndpoints();
 
 RecurringJob.AddOrUpdate<ProcessingJobs>("cleanup-stale-media", j => j.CleanupStaleMedia(), Cron.Hourly());
+RecurringJob.AddOrUpdate<AuthJobs>("delete-unverified-accounts", j => j.DeleteUnverifiedAsync(CancellationToken.None), Cron.Daily());
 
 app.Run();
 
