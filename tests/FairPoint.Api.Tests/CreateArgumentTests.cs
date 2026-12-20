@@ -7,10 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FairPoint.Api.Tests;
 
-public class CreateArgumentTests(ApiFactory api) : IClassFixture<ApiFactory>
+[Collection("api")]
+public class CreateArgumentTests(ApiFactory api)
 {
-    static Task<HttpResponseMessage> Create(HttpClient client, object? source = null, string? title = null, string? language = "pl", bool consent = true) =>
-        client.PostAsJsonAsync("/api/arguments", new { source = source ?? "Text", title, language, consent, emailWhenDone = true });
+    static readonly object Chat = new[] { new { sender = "Ana", text = "You never wash up" }, new { sender = "Leo", text = "I did yesterday" } };
+
+    static Task<HttpResponseMessage> Create(HttpClient client, object? source = null, string? title = null, string? language = "pl", bool consent = true, object? messages = null) =>
+        client.PostAsJsonAsync("/api/arguments", new { source = source ?? "Text", title, language, consent, emailWhenDone = true, messages = messages ?? Chat });
 
     [Fact]
     public async Task SavesTheArgumentAndCountsIt()
@@ -45,6 +48,9 @@ public class CreateArgumentTests(ApiFactory api) : IClassFixture<ApiFactory>
             await Create(client, "Telepathy"),
             await Create(client, 99),
             await client.PostAsJsonAsync("/api/arguments", new { consent = true }),
+            await client.PostAsJsonAsync("/api/arguments", new { source = "Text", consent = true }),
+            await Create(client, messages: new[] { new { sender = "Ana", text = "Hello?" } }),
+            await Create(client, messages: new[] { new { text = "Who wrote this" }, new { text = "And this" } }),
         ];
         Assert.All(bad, r => Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode));
         Assert.Equal(0, (await client.GetFromJsonAsync<UsageResponse>("/api/me/usage"))!.Used);

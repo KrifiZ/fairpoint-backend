@@ -12,6 +12,10 @@ public static class AppMetrics
     public static readonly Counter<long> ArgumentsCreated =
         Meter.CreateCounter<long>("fairpoint.arguments.created", description: "Arguments created, by source and plan.");
 
+    // A jump in "rejected" or "lines" usually means WhatsApp or Messenger changed its export format.
+    public static readonly Counter<long> ChatsParsed =
+        Meter.CreateCounter<long>("fairpoint.chats.parsed", description: "Chats read, by detected format, or rejected.");
+
     public static readonly Counter<long> QuotaRejections =
         Meter.CreateCounter<long>("fairpoint.quota.rejections", description: "Arguments refused because the monthly quota was used up.");
 }

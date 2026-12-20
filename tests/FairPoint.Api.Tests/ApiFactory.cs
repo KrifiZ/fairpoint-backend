@@ -8,6 +8,10 @@ using Testcontainers.PostgreSql;
 
 namespace FairPoint.Api.Tests;
 
+// One API and one database for all API tests. Hangfire keeps its storage in a static, so two APIs in one process would mix them up.
+[CollectionDefinition("api")]
+public class ApiCollection : ICollectionFixture<ApiFactory>;
+
 // The real API on a throwaway Postgres container, so Docker must be running. Never touches the dev database.
 public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
