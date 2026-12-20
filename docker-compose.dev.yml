@@ -1,0 +1,10 @@
+# Local monitoring for an API started with `dotnet run`. Never use this file on the server: Grafana has no login here.
+# docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d grafana
+services:
+  prometheus:
+    volumes: [./deploy/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro]
+
+  grafana:
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin

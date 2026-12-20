@@ -1,0 +1,5 @@
+# Local: the API runs on the machine itself (dotnet run), outside Docker.
+global: { scrape_interval: 5s }
+scrape_configs:
+  - job_name: api
+    static_configs: [{ targets: ["host.docker.internal:5067"] }]
