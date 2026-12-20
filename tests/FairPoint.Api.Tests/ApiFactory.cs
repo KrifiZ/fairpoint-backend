@@ -1,0 +1,49 @@
+using System.Net.Http.Json;
+using FairPoint.Api.Data;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Testcontainers.PostgreSql;
+
+namespace FairPoint.Api.Tests;
+
+// The real API on a throwaway Postgres container, so Docker must be running. Never touches the dev database.
+public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18").Build();
+
+    public Task InitializeAsync() => _postgres.StartAsync();
+
+    async Task IAsyncLifetime.DisposeAsync()
+    {
+        await base.DisposeAsync();
+        await _postgres.DisposeAsync();
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
+        builder.UseSetting("Email:ConnectionString", ""); // a developer's user secrets must not make tests send mail
+    }
+
+    // Registers through the API; https because the session cookie is Secure.
+    public async Task<(HttpClient Client, string Email)> SignUpAsync(bool verified = true)
+    {
+        var client = CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        var email = $"{Guid.NewGuid():N}@example.com";
+        var res = await client.PostAsJsonAsync("/api/auth/register",
+            new { displayName = "Test", email, password = "long enough password", ageConfirmed = true, termsAccepted = true });
+        res.EnsureSuccessStatusCode();
+        if (verified)
+            await WithDbAsync(db => db.Users.Where(u => u.Email == email)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailVerifiedAt, DateTimeOffset.UtcNow)));
+        return (client, email);
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<AppDbContext, Task<T>> query)
+    {
+        using var scope = Services.CreateScope();
+        return await query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+}

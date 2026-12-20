@@ -254,8 +254,6 @@ public static class AuthEndpoints
         return name.Length > 50 ? name[..50] : name;
     }
 
-    static IResult Problem(int status, string detail) => Results.Problem(detail: detail, statusCode: status);
-
     static IResult IdentityProblem(IdentityResult result) =>
         result.Errors.Any(e => e.Code is "DuplicateEmail" or "DuplicateUserName")
             ? Problem(409, "That email already has an account.")

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Anthropic;
 using FairPoint.Api.Data;
@@ -107,12 +108,15 @@ builder.Services.AddHangfireServer(o => o.Queues = ["default"]);
 // Speech-to-text handles 1 job at a time: its own queue with a single worker.
 builder.Services.AddHangfireServer(o => { o.ServerName = "stt"; o.Queues = ["stt"]; o.WorkerCount = 1; });
 
+// Enums travel as names; numbers are refused, so an undefined value can't get in.
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("postgres");
 builder.Services.AddOpenTelemetry().WithMetrics(m => m
     .AddAspNetCoreInstrumentation()
     .AddRuntimeInstrumentation()
+    .AddMeter(AppMetrics.MeterName)
     .AddPrometheusExporter());
 
 // Feature services.
