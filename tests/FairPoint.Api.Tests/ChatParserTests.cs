@@ -46,6 +46,40 @@ public class ChatParserTests
         Assert.Equal("2023-12-31 21:41 Ana: ładne | 2023-12-31 21:42 Leo: <3 dzięki", Show(ChatParser.Parse(
             "Wiadomości są szyfrowane.\n[12/31/23, 9:41:05 PM] Ana: <pominięto obraz> ładne\n[12/31/23, 9:42:00 PM] Leo: <3 dzięki\n[12/31/23, 9:43:00 PM] Leo: <pominięto obraz>")));
 
+    [Theory]
+    [InlineData("31 grudnia 2023")]
+    [InlineData("December 31, 2023")]
+    [InlineData("31. Dezember 2023")]
+    [InlineData("31 de diciembre de 2023")]
+    public void ReadsMarkdownFromWhatsAppForWindows(string day)
+    {
+        var chat = ChatParser.Parse($"""
+            # Czat: Leo
+            Data eksportu: 2 stycznia 2024 10:00
+
+            ---
+
+            ## {day}
+
+            [21:41] **Ana:** Hej
+
+            druga linia
+
+            [21:42] **Leo:** [Zdjęcie]
+
+            [21:43] **Leo:** [Zdjęcie] podpis
+
+            ---
+
+            ## 1 stycznia 2024
+
+            [9:05] **Ana:**
+            > _Leo: podpis_
+            No hej
+            """);
+        Assert.Equal(("whatsapp", "2023-12-31 21:41 Ana: Hej\n\ndruga linia | 2023-12-31 21:43 Leo: podpis | 2024-01-01 09:05 Ana: No hej"), (chat.Format, Show(chat)));
+    }
+
     [Fact]
     public void AHugeFileOfEmptyLinesIsReadQuickly()
     {

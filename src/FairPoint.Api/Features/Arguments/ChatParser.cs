@@ -25,10 +25,21 @@ public static partial class ChatParser
     const string Date = @"\d{1,4}[./-] ?\d{1,2}(?:[./-] ?\d{2,4})?\.?";
     const string Time = @"\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?: ?[ap]\.? ?m\.?)?";
 
-    // Android: "31.12.2023, 21:41 - Ana: hi". iPhone: "[31.12.2023, 21:41:05] Ana: hi". Copied from WhatsApp Web: "[21:41, 31.12.2023] Ana: hi".
+    // Android: "31.12.2023, 21:41 - Ana: hi". iPhone and Windows: "[31.12.2023, 21:41:05] Ana: hi". Copied from WhatsApp Web: "[21:41, 31.12.2023] Ana: hi".
     [GeneratedRegex($@"^\u200E?(?:\[(?:(?<d>{Date}),? (?<t>{Time})|(?<t>{Time}),? (?<d>{Date}))\]:? |(?<d>{Date}),? (?<t>{Time}) - )(?<rest>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Header();
+
+    // WhatsApp for Windows can also export Markdown: a "## 31 December 2023" line for each day, then "[21:41] **Ana:** hi".
+    [GeneratedRegex($@"^\[(?<t>{Time})\] \*\*(?<name>[^*]{{1,100}}):\*\*(?: (?<text>.*))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownMessage();
+
+    [GeneratedRegex(@"^## (?<day>.*\b\d{4}\b.*)$")]
+    private static partial Regex MarkdownDay();
+
+    // There "[Photo]" stands for media and "> _Ana: hi_" repeats the message being answered.
+    [GeneratedRegex(@"^(?:\[[^\[\]]+\](?: |$)|> _.*_$)")]
+    private static partial Regex MarkdownNotText();
 
     [GeneratedRegex(@"^(?<name>[^:]{1,100}):(?: (?<text>.*))?$")]
     private static partial Regex NameAndText();
@@ -120,6 +131,8 @@ public static partial class ChatParser
 
     static ParsedChat ParseLines(List<string> lines)
     {
+        if (lines.Any(l => MarkdownMessage().IsMatch(l))) return ParseMarkdown(lines);
+
         var headers = lines.Select(l => Header().Match(l)).ToList();
         var first = lines.FindIndex(l => l.Length > 0);
         // One stray date in the middle of plain text is not an export.
@@ -165,6 +178,44 @@ public static partial class ChatParser
 
         var messages = drafts.Select(d => new ChatMessage(d.Sender, CleanText(d.Text), d.At)).Where(m => m.Text.Length > 0 && m.Sender!.Length > 0).ToList();
         return new("whatsapp", Senders(messages), messages);
+    }
+
+    static ParsedChat ParseMarkdown(List<string> lines)
+    {
+        var drafts = new List<Draft>();
+        string? day = null;
+        foreach (var line in lines)
+        {
+            if (MarkdownDay().Match(line) is { Success: true } d)
+            {
+                day = ReadDay(d.Groups["day"].Value);
+                // The rule above each day belongs to the layout, not to the last message.
+                if (drafts.Count > 0)
+                    while (drafts[^1].Lines is [.., "" or "---"] last) last.RemoveAt(last.Count - 1);
+            }
+            else if (MarkdownMessage().Match(line) is { Success: true } m)
+                drafts.Add(new(m.Groups["name"].Value.Trim(' ', '~'), day is null ? null : Stamp(day, m.Groups["t"].Value, true), [m.Groups["text"].Value]));
+            else if (drafts.Count > 0) drafts[^1].Lines.Add(line);
+        }
+
+        var messages = drafts.Select(d =>
+        {
+            // The quote and the media mark come first, the quote on its own line.
+            var i = d.Lines.FindIndex(l => l.Length > 0);
+            if (i >= 0) d.Lines[i] = MarkdownNotText().Replace(d.Lines[i], "");
+            return new ChatMessage(d.Sender, d.Text.Trim(), d.At);
+        }).Where(m => m.Text.Length > 0).ToList();
+        return new("whatsapp", Senders(messages), messages);
+    }
+
+    static readonly CultureInfo[] DayCultures = [.. new[] { "en-US", "en-GB", "pl-PL", "de-DE", "es-ES" }.Select(CultureInfo.GetCultureInfo)];
+
+    // "31 grudnia 2023" to "2023-12-31". A month in a language we don't know only loses the dates, not the messages.
+    static string? ReadDay(string text)
+    {
+        foreach (var culture in DayCultures)
+            if (DateTime.TryParse(text, culture, DateTimeStyles.None, out var day)) return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return null;
     }
 
     // A photo's caption can follow on the same line or the next ones, so only the marker goes.

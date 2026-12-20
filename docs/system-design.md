@@ -61,7 +61,7 @@ Uploads and live recordings take the same path after the audio is on the server,
 
 **Text path**
 
-1. The user pastes the conversation or uploads a chat export as .txt or .zip from WhatsApp, or .json or .zip from Messenger, which has no .txt export (only the chat text in the .zip is read; attached media is never unpacked). Limit: 50,000 characters.
+1. The user pastes the conversation or uploads a chat export as .txt, .md (Windows) or .zip from WhatsApp, or .json or .zip from Messenger, which has no .txt export (only the chat text in the .zip is read; attached media is never unpacked). Limit: 50,000 characters.
 2. A parser reads the sender name and timestamp of each message. Pasted text without names asks the user to mark who wrote which lines.
 3. Exactly two senders are required. A group chat is rejected with a clear message.
 4. The user confirms which sender is which, and the job skips straight to step 6 (Analyse) of the upload path. There is no audio, speech-to-text or speaker labelling, so text arguments are faster and cheaper.
