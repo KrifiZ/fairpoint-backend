@@ -11,7 +11,6 @@ namespace FairPoint.Api.Features.Processing;
 
 public record ScriptLine(string Speaker, string Text);
 public record Summary(string Topic, string PositionA, string PositionB, string Outcome);
-// Null fields only when Claude declined to write it; Refusal then says why, for our logs, never for the user.
 public record ScriptResult(List<ScriptLine> Script, Summary Summary, AiUsage Usage);
 public record AiUsage(string Model, int TokensIn, int TokensOut, decimal CostUsd);
 public class AnalysisRefusedException(string? category) : Exception($"Claude declined to analyse ({category ?? "no category"})");
