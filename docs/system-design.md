@@ -91,19 +91,24 @@ The AI step makes two calls to Claude Sonnet 5.5, each returning structured JSON
 | old\_fight | OLD FIGHT DRAGGED IN −1 | On topic |
 | changing\_subject | CHANGING THE SUBJECT −1 | On topic |
 | back\_on\_topic | BACK ON TOPIC +1 | On topic |
+| names\_real\_issue | NAMES THE REAL ISSUE +1 | On topic |
 | not\_listening | NOT LISTENING −1 | Listening |
 | putting\_words\_in\_mouth | PUTTING WORDS IN THEIR MOUTH −1 | Listening |
 | acknowledges\_other\_side | HEARD THE OTHER SIDE +1 | Listening |
+| asks\_to\_understand | ASKS TO UNDERSTAND +1 | Listening |
 | moving\_goalposts | MOVING THE GOALPOSTS −1 | Consistency |
 | contradiction | CONTRADICTION DETECTED −1 | Consistency |
 | compromise\_offered | COMPROMISE OFFERED +1 | Consistency |
+| concedes\_fair\_point | CONCEDES A FAIR POINT +1 | Consistency |
 | always\_never | ALWAYS / NEVER −1 | Respect |
 | insult | INSULT −2 | Respect |
 | contempt | CONTEMPT −2 | Respect |
 | walking\_out | WALKING OUT −2 | Respect |
 | apology | APOLOGY +1 | Respect |
+| calm\_feelings | SAYS HOW THEY FEEL +1 | Respect |
+| de\_escalates | DE-ESCALATES +1 | Respect |
 
-The label is for display: the scores are given per criterion, not added up from the moments.
+The label is for display: the scores are given per criterion, not added up from the moments. The list has nearly as many good tags as bad ones (9 and 10), because a list of faults alone makes Claude hunt for faults and leaves no way to credit the person who repairs the argument.
 
 | Criterion | What it measures | Weight |
 | --- | --- | --- |

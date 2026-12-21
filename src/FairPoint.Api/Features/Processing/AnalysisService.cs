@@ -45,12 +45,14 @@ public class AnalysisService(AnthropicClient claude, ILogger<AnalysisService> lo
     const decimal InputPrice = 2m, OutputPrice = 10m;
 
     // Fixed so the frontend can label and translate them. The design doc lists the label and effect of each.
+    // Nearly as many good tags as bad ones: a list of faults alone sends Claude hunting for faults
+    // and leaves no way to credit the person who repairs the argument.
     public static readonly string[] MomentTags =
     [
-        "old_fight", "changing_subject", "back_on_topic",                       // on topic
-        "not_listening", "putting_words_in_mouth", "acknowledges_other_side",  // listening
-        "moving_goalposts", "contradiction", "compromise_offered",             // consistency
-        "always_never", "insult", "contempt", "walking_out", "apology",        // respect
+        "old_fight", "changing_subject", "back_on_topic", "names_real_issue",                               // on topic
+        "not_listening", "putting_words_in_mouth", "acknowledges_other_side", "asks_to_understand",         // listening
+        "moving_goalposts", "contradiction", "compromise_offered", "concedes_fair_point",                   // consistency
+        "always_never", "insult", "contempt", "walking_out", "apology", "calm_feelings", "de_escalates",    // respect
     ];
 
     const string SystemPrompt = """
@@ -82,22 +84,28 @@ public class AnalysisService(AnthropicClient claude, ILogger<AnalysisService> lo
         - consistency: doesn't contradict their own points or move the goalposts
         - respect: no insults, contempt or walking out mid-sentence
 
-        Then pick the 1 to 5 moments that decided it. For each: the speaker, a short exact quote, the time shown on its
-        line (or an empty string if there is none), the tag that fits best and a one-line reason. Tags:
+        Then pick the 1 to 5 moments that really decided it, good ones as well as bad ones, from either person.
+        For each: the speaker, a short exact quote, the time shown on its line (or an empty string if there is none),
+        the tag that fits best and a one-line reason. Tags:
         - old_fight: drags in an old, unrelated fight
         - changing_subject: moves away from the issue
         - back_on_topic: brings the talk back to the issue
+        - names_real_issue: says plainly what actually bothers them
         - not_listening: ignores or brushes off what the other said
         - putting_words_in_mouth: answers what they expected to hear instead of what was said
         - acknowledges_other_side: shows they heard and understood the other
+        - asks_to_understand: asks a real question instead of assuming
         - moving_goalposts: changes what they asked for once it was met
         - contradiction: says the opposite of what they said earlier
         - compromise_offered: proposes a solution that works for both
+        - concedes_fair_point: admits the other is right about something
         - always_never: sweeping "you always" or "you never"
         - insult: name-calling or put-downs
         - contempt: mocking, sarcasm or eye-rolling in words
         - walking_out: leaves or refuses to talk mid-argument
         - apology: owns a mistake or apologises
+        - calm_feelings: says how they feel without attacking
+        - de_escalates: calms things down when they heat up
         Be equally strict with both people.
         """;
 
