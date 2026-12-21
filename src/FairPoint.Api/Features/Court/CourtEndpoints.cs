@@ -30,7 +30,8 @@ public record DocketPage(List<DocketRow> Items, int? NextCursor);
 public record CaseView(int CaseNo, string Name, string Topic, string Status, string Source, int? MessageCount, int? DurationMin,
     DateTimeOffset OpenedAt, DateTimeOffset ClosesAt, int Votes, JsonDocument Script, JsonDocument Summary, Side? YourVote, Split? Split, bool IsOwner);
 public record ResultView(int CaseNo, string Name, string Topic, string Status, Split Crowd, WinRateResult Ai, bool? Agree,
-    List<ReasonShare> Reasons, Moment? KeyMoment, Side? YourVote, VoterStats Record, int? NextCaseNo);
+    List<ReasonShare> Reasons, Moment? KeyMoment, Side? YourVote, VoterStats Record, NextCase? Next);
+public record NextCase(int CaseNo, string Name);
 // Real names only ever leave the API here: to the owner, and to the partner through the share link.
 public record OwnerView(int CaseNo, string Name, string Topic, string Status, DateTimeOffset OpenedAt, DateTimeOffset ClosesAt,
     Split Crowd, int LastHour, WinRateResult Ai, bool? Agree, List<int?> Hourly, int HoursPerPoint, List<ReasonShare> Reasons,
@@ -223,7 +224,7 @@ public static class CourtEndpoints
             var verdict = c.Verdict.Deserialize<CaseVerdict>(JsonSerializerOptions.Web)!;
             var next = await db.CourtCases.Where(x => x.Status == CaseStatus.Open && x.OwnerId != userId && x.Id != c.Id
                     && !db.Votes.Any(v => v.CaseId == x.Id && v.UserId == userId))
-                .OrderByDescending(x => x.OpenedAt).Select(x => (int?)x.CaseNo).FirstOrDefaultAsync(ct);
+                .OrderByDescending(x => x.OpenedAt).Select(x => new NextCase(x.CaseNo, x.Name)).FirstOrDefaultAsync(ct);
             return Results.Ok(new ResultView(c.CaseNo, c.Name, c.Topic, c.Status.ToString(), SplitOf(c), verdict.WinRate, Agree(c, verdict.WinRate),
                 await ReasonsAsync(db, c.Id, ct), KeyMoment(verdict), mine, await StatsAsync(db, userId, ct), next));
         }).Produces<ResultView>();
