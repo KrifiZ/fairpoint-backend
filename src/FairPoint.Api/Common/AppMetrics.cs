@@ -26,8 +26,8 @@ public static class AppMetrics
     {
         KeyValuePair<string, object?> s = new("step", step), m = new("model", usage.Model);
         AiCost.Add((double)usage.CostUsd, s, m);
-        AiTokens.Add(usage.TokensIn, s, m, new("direction", "in"));
-        AiTokens.Add(usage.TokensOut, s, m, new("direction", "out"));
+        AiTokens.Add(usage.Input, s, m, new("direction", "in"));
+        AiTokens.Add(usage.Output, s, m, new("direction", "out"));
         AiDuration.Record(took.TotalSeconds, s, new("stop_reason", stopReason ?? "none"));
     }
 

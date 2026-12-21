@@ -13,23 +13,35 @@ public class FakeClaude : HttpMessageHandler
          "summary":{"topic":"Dishes","positionA":"Wants help.","positionB":"Thinks he helps.","outcome":"unresolved"}}
         """;
 
+    // Scores 9,8,8,9 against 2,2,2,2: 81% to 19%.
+    public const string Verdict = """
+        {"safety":{"flagged":false,"concerns":[]},
+         "scores":{"A":{"onTopic":{"score":9,"reason":"r"},"listening":{"score":8,"reason":"r"},"consistency":{"score":8,"reason":"r"},"respect":{"score":9,"reason":"r"}},
+                   "B":{"onTopic":{"score":2,"reason":"r"},"listening":{"score":2,"reason":"r"},"consistency":{"score":2,"reason":"r"},"respect":{"score":2,"reason":"r"}}},
+         "moments":[{"speaker":"B","quote":"who took out the trash?","at":"21:05","tag":"changing_subject","reason":"r"}]}
+        """;
+
     public List<(HttpRequestMessage Request, JsonDocument Body)> Requests { get; } = [];
-    public Func<string> Reply { get; set; } = () => Message(Script);
+    // The verdict request is the one whose schema asks for "safety".
+    public Func<JsonDocument, string> Reply { get; set; } = body => Message(IsVerdict(body) ? Verdict : Script);
+
+    public static bool IsVerdict(JsonDocument body) =>
+        body.RootElement.GetProperty("output_config").GetProperty("format").GetProperty("schema").GetProperty("properties").TryGetProperty("safety", out _);
 
     public AnthropicClient Client() => new() { ApiKey = "test", HttpClient = new HttpClient(this) };
 
-    public static string Message(string text, string stop = "end_turn", string details = "null") => JsonSerializer.Serialize(new
+    public static string Message(string text, string stop = "end_turn", string details = "null", object? usage = null) => JsonSerializer.Serialize(new
     {
         id = "msg_1", type = "message", role = "assistant", model = "claude-sonnet-5-5",
         content = text.Length == 0 ? [] : new object[] { new { type = "text", text } },
         stop_reason = stop, stop_sequence = (string?)null, stop_details = JsonDocument.Parse(details).RootElement,
-        usage = new { input_tokens = 1000, output_tokens = 500 },
+        usage = usage ?? new { input_tokens = 1000, output_tokens = 500 },
     });
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
         lock (Requests) Requests.Add((request, body));
-        return new(HttpStatusCode.OK) { Content = new StringContent(Reply(), Encoding.UTF8, "application/json") };
+        return new(HttpStatusCode.OK) { Content = new StringContent(Reply(body), Encoding.UTF8, "application/json") };
     }
 }

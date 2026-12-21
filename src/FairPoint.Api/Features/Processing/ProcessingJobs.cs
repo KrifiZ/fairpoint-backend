@@ -50,35 +50,56 @@ public class ProcessingJobs(
             ?? throw new InvalidOperationException("argument gone");
         await SetStatus(arg, ArgumentStatus.Writing, step: 4, ct);
 
-        ScriptResult script;
-        try { script = await analysis.WriteScriptAsync(arg, arg.Transcript!.Segments, ct); }
-        catch (AnalysisRefusedException)
-        {
-            // Retrying won't change the answer. #14 adds the Failed event and the retry button.
-            arg.Status = ArgumentStatus.Failed;
-            arg.Error = "We couldn't analyse this conversation.";
-            await db.SaveChangesAsync(ct);
-            return;
-        }
-        arg.Result = new Result
-        {
-            Script = JsonSerializer.SerializeToDocument(script.Script, JsonSerializerOptions.Web),
-            Summary = JsonSerializer.SerializeToDocument(script.Summary, JsonSerializerOptions.Web),
-            Model = script.Usage.Model, TokensIn = script.Usage.TokensIn, TokensOut = script.Usage.TokensOut, CostUsd = script.Usage.CostUsd,
-        };
-        await db.SaveChangesAsync(ct);
-        // ponytail: lines go out together once the script is written; stream them one by one if the wait feels long.
-        foreach (var line in script.Script)
-            await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("ScriptLine", line, ct);
+        var transcript = arg.Transcript!.Segments;
 
-        // TODO #10: Scoring + analysis.JudgeAsync. Until then the argument is Done with a script and no verdict.
+        // A retry after a failed verdict keeps the script it already paid for.
+        if (arg.Result is null)
+        {
+            ScriptResult script;
+            try { script = await analysis.WriteScriptAsync(arg, transcript, ct); }
+            catch (AnalysisRefusedException)
+            {
+                // Retrying won't change the answer. #14 adds the Failed event and the retry button.
+                arg.Status = ArgumentStatus.Failed;
+                arg.Error = "We couldn't analyse this conversation.";
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            arg.Result = new Result
+            {
+                Script = JsonSerializer.SerializeToDocument(script.Script, JsonSerializerOptions.Web),
+                Summary = JsonSerializer.SerializeToDocument(script.Summary, JsonSerializerOptions.Web),
+            };
+            AddUsage(arg.Result, script.Usage);
+            await db.SaveChangesAsync(ct);
+            // ponytail: lines go out together once the script is written; stream them one by one if the wait feels long.
+            foreach (var line in script.Script)
+                await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("ScriptLine", line, ct);
+        }
+
+        // Scored from the transcript, not the script.
+        await SetStatus(arg, ArgumentStatus.Scoring, step: 5, ct);
+        var verdict = await analysis.JudgeAsync(arg, transcript, ct);
+        AddUsage(arg.Result, verdict.Usage);
+        arg.Result.SafetyFlag = verdict.Safety.Flagged;
+        // A flagged argument keeps no scores: the user sees support resources, and it can never be posted.
+        arg.Result.Verdict = verdict.Safety.Flagged ? null
+            : JsonSerializer.SerializeToDocument(new { verdict.Scores, verdict.Moments, verdict.WinRate }, JsonSerializerOptions.Web);
 
         media.DeleteAll(argumentId);
         arg.MediaDeletedAt = DateTimeOffset.UtcNow;
-        arg.Status = ArgumentStatus.Done;
+        arg.Status = verdict.Safety.Flagged ? ArgumentStatus.Flagged : ArgumentStatus.Done;
         arg.DoneAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("Done", ct);
+    }
+
+    static void AddUsage(Result r, AiUsage u)
+    {
+        r.Model = u.Model;
+        r.TokensIn += u.Input;
+        r.TokensOut += u.Output;
+        r.CostUsd += u.CostUsd;
     }
 
     // Recurring: audio must not outlive processing, including on failure.
