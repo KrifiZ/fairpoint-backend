@@ -4,7 +4,7 @@ services:
   nginx:
     restart: unless-stopped
     image: nginx:1.27-alpine
-    # Only the Cloudflare tunnel on the same machine talks to nginx.
+    # Only `tailscale serve` on the same machine talks to nginx.
     ports: ["127.0.0.1:8090:80"]
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
