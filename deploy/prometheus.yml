@@ -1,6 +1,9 @@
 global: { scrape_interval: 15s }
+# The STT service has no /metrics: the API records its timings (fairpoint_stt_*).
 scrape_configs:
   - job_name: api
     static_configs: [{ targets: ["api:8080"] }]
-  - job_name: stt
-    static_configs: [{ targets: ["stt:8000"] }]
+  - job_name: postgres
+    static_configs: [{ targets: ["postgres-exporter:9187"] }]
+  - job_name: node
+    static_configs: [{ targets: ["node-exporter:9100"] }]

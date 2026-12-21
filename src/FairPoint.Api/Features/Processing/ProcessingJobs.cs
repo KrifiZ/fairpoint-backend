@@ -1,3 +1,4 @@
+using FairPoint.Api.Common;
 using FairPoint.Api.Data;
 using System.Text.Json;
 using FairPoint.Api.Domain;
@@ -98,6 +99,7 @@ public class ProcessingJobs(
         media.DeleteAll(argumentId);
         arg.MediaDeletedAt = DateTimeOffset.UtcNow;
         arg.Status = verdict.Safety.Flagged ? ArgumentStatus.Flagged : ArgumentStatus.Done;
+        AppMetrics.RecordFinished(arg.Source, verdict.Safety.Flagged ? "flagged" : "done", arg.Result.CostUsd);
         arg.DoneAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("Done", ct);
@@ -118,6 +120,7 @@ public class ProcessingJobs(
             .SetProperty(a => a.Status, ArgumentStatus.Failed)
             .SetProperty(a => a.Error, reason)
             .SetProperty(a => a.MediaDeletedAt, now), ct);
+        AppMetrics.RecordFinished(arg.Source, "failed");
         await progress.Clients.Group(ProgressHub.Group(arg.Id)).SendAsync("Failed", new { reason }, ct);
 
         var link = $"/arguments/{arg.Id}";
