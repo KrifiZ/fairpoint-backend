@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FairPoint.Api.Features.Auth;
 using FairPoint.Api.Features.Me;
+using FairPoint.Api.Features.Processing;
+using Hangfire;
 using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Arguments;
@@ -42,8 +44,7 @@ public static class ArgumentEndpoints
             }
         }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).RequireRateLimiting("upload").DisableAntiforgery().Produces<ParsedChat>();
 
-        // TODO #9: queue AnalyseAsync for text; until then a text argument stays Queued.
-        g.MapPost("/", async (CreateArgumentRequest req, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
+        g.MapPost("/", async (CreateArgumentRequest req, ClaimsPrincipal p, AppDbContext db, IBackgroundJobClient jobs, CancellationToken ct) =>
         {
             if (req.Source is not { } source) return Problem(400, "Choose how to add the argument: record, upload or text.");
             if (!req.Consent) return Problem(400, "Confirm that you both agree to this.");
@@ -89,6 +90,8 @@ public static class ArgumentEndpoints
             db.Arguments.Add(arg);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            // Text has nothing to transcribe, so it goes straight to the analysis.
+            if (messages is not null) jobs.Enqueue<ProcessingJobs>(j => j.AnalyseAsync(arg.Id, CancellationToken.None));
 
             AppMetrics.ArgumentsCreated.Add(1, new("source", source.ToString()), new("plan", usage.Plan));
             return Results.Created($"/api/arguments/{arg.Id}", new ArgumentCreated(arg.Id, arg.Status.ToString()));

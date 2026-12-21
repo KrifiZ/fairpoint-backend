@@ -1,7 +1,9 @@
 using System.Net.Http.Json;
+using Anthropic;
 using FairPoint.Api.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
@@ -17,6 +19,8 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18").Build();
 
+    public FakeClaude Claude { get; } = new();
+
     public Task InitializeAsync() => _postgres.StartAsync();
 
     async Task IAsyncLifetime.DisposeAsync()
@@ -29,6 +33,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         builder.UseSetting("Email:ConnectionString", ""); // a developer's user secrets must not make tests send mail
+        builder.ConfigureTestServices(s => s.AddSingleton(Claude.Client())); // nor spend money on Claude
     }
 
     // Registers through the API; https because the session cookie is Secure.

@@ -52,7 +52,7 @@ public class Result
     public Guid ArgumentId { get; set; }
     public JsonDocument Script { get; set; } = null!;
     public JsonDocument Summary { get; set; } = null!;
-    public JsonDocument Verdict { get; set; } = null!;
+    public JsonDocument? Verdict { get; set; } // null until scored, and for ever when flagged for safety
     public bool SafetyFlag { get; set; }
     public string Model { get; set; } = "";
     public int TokensIn { get; set; }

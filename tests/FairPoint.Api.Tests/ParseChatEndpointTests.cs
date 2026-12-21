@@ -29,18 +29,40 @@ public class ParseChatEndpointTests(ApiFactory api)
     public async Task AChatGoesFromFileToSavedTranscript()
     {
         var (client, _) = await api.SignUpAsync();
+        var transcripts = await api.WithDbAsync(db => db.Transcripts.CountAsync());
         var chat = (await (await Upload(client, "chat.zip", Zip(("_chat.txt", Export), ("00001-PHOTO.jpg", "not read"), ("notes.txt", "sent as a file"))))
             .Content.ReadFromJsonAsync<ParsedChat>())!;
         Assert.Equal(["Żaneta", "Leo"], chat.Senders);
-        Assert.Equal(0, await api.WithDbAsync(db => db.Transcripts.CountAsync()));
+        Assert.Equal(transcripts, await api.WithDbAsync(db => db.Transcripts.CountAsync())); // reading saves nothing
 
         var created = (await (await client.PostAsJsonAsync("/api/arguments", new { source = "Text", consent = true, messages = chat.Messages }))
             .Content.ReadFromJsonAsync<ArgumentCreated>())!;
         var saved = await api.WithDbAsync(db => db.Arguments.Include(a => a.Transcript).SingleAsync(a => a.Id == created.Id));
+        Assert.Equal("Queued", created.Status);
         Assert.Equal(("Żaneta", "Leo", (int?)2), (saved.SpeakerAName, saved.SpeakerBName, saved.MessageCount));
         var second = saved.Transcript!.Segments.RootElement[1];
         Assert.Equal(("B", "No hej", "2023-12-31T21:42:10"),
             (second.GetProperty("speaker").GetString(), second.GetProperty("text").GetString(), second.GetProperty("at").GetString()));
+    }
+
+    [Fact]
+    public async Task ATextArgumentGetsItsScriptInTheBackground()
+    {
+        var (client, _) = await api.SignUpAsync();
+        var created = (await (await client.PostAsJsonAsync("/api/arguments", new
+        {
+            source = "Text", consent = true,
+            messages = new[] { new { sender = "Ana", text = "You never wash up" }, new { sender = "Leo", text = "I did yesterday" } },
+        })).Content.ReadFromJsonAsync<ArgumentCreated>())!;
+
+        // Hangfire checks its queue every 15 seconds.
+        Domain.Argument? done = null;
+        for (var i = 0; i < 80 && done?.Status != Domain.ArgumentStatus.Done; i++, await Task.Delay(500))
+            done = await api.WithDbAsync(db => db.Arguments.Include(a => a.Result).SingleAsync(a => a.Id == created.Id));
+        Assert.Equal(Domain.ArgumentStatus.Done, done!.Status);
+        Assert.Equal(("claude-sonnet-5-5", 0.007m, "Dishes"), (done.Result!.Model, done.Result.CostUsd, done.Result.Summary.RootElement.GetProperty("topic").GetString()));
+        Assert.Null(done.Result.Verdict);
+        Assert.Contains(api.Claude.Requests, r => r.Body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!.Contains("B (Leo): I did yesterday"));
     }
 
     [Fact]
