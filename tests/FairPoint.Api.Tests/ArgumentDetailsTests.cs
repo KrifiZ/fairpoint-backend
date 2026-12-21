@@ -37,6 +37,9 @@ public class ArgumentDetailsTests(ApiFactory api)
         Assert.Equal(81, details.Verdict!.RootElement.GetProperty("winRate").GetProperty("a").GetInt32());
         Assert.NotNull(details.MediaDeletedAt);
         Assert.DoesNotContain("cost", await owner.GetStringAsync($"/api/arguments/{id}"), StringComparison.OrdinalIgnoreCase);
+        var listed = (await owner.GetFromJsonAsync<JsonElement>("/api/arguments"))[0];
+        Assert.Equal(("Dishes", "Ana", "Leo", "Done"), (listed.GetProperty("title").GetString(), listed.GetProperty("speakerAName").GetString(),
+            listed.GetProperty("speakerBName").GetString(), listed.GetProperty("status").GetString()));
 
         var (stranger, _) = await api.SignUpAsync();
         Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"/api/arguments/{id}")).StatusCode);

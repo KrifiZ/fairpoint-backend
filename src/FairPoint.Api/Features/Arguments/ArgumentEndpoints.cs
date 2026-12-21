@@ -115,7 +115,8 @@ public static class ArgumentEndpoints
             var userId = p.UserId();
             return await db.Arguments.Where(a => a.OwnerId == userId)
                 .OrderByDescending(a => a.CreatedAt)
-                .Select(a => new { a.Id, a.Title, Source = a.Source.ToString(), Status = a.Status.ToString(), a.CreatedAt, a.DoneAt })
+                // Names stand in for a title, which is optional.
+                .Select(a => new { a.Id, a.Title, a.SpeakerAName, a.SpeakerBName, Source = a.Source.ToString(), Status = a.Status.ToString(), a.CreatedAt, a.DoneAt })
                 .ToListAsync();
         });
 
