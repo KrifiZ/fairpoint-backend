@@ -21,9 +21,21 @@ public class FakeClaude : HttpMessageHandler
          "moments":[{"speaker":"B","quote":"who took out the trash?","at":"21:05","tag":"changing_subject","reason":"r"}]}
         """;
 
+    // The court copy of Script and Verdict above, with nothing left to anonymise.
+    public const string Anonymised = """
+        {"nameDetails":[],
+         "script":[{"speaker":"A","text":"Says the dishes are never done"},{"speaker":"B","text":"Says \"I did them yesterday\""}],
+         "summary":{"topic":"Dishes","positionA":"Wants help.","positionB":"Thinks he helps.","outcome":"unresolved"},
+         "moments":[{"speaker":"B","quote":"who took out the trash?","at":"21:05","tag":"changing_subject","reason":"r"}]}
+        """;
+
     public List<(HttpRequestMessage Request, JsonDocument Body)> Requests { get; } = [];
     // The verdict request is the one whose schema asks for "safety".
-    public Func<JsonDocument, string> Reply { get; set; } = body => Message(IsVerdict(body) ? Verdict : Script);
+    public Func<JsonDocument, string> Reply { get; set; } = body => Message(IsVerdict(body) ? Verdict : IsAnonymise(body) ? Anonymised : Script);
+
+    // The court's anonymising request is the one whose schema asks for "nameDetails".
+    public static bool IsAnonymise(JsonDocument body) =>
+        body.RootElement.GetProperty("output_config").GetProperty("format").GetProperty("schema").GetProperty("properties").TryGetProperty("nameDetails", out _);
 
     public static bool IsVerdict(JsonDocument body) =>
         body.RootElement.GetProperty("output_config").GetProperty("format").GetProperty("schema").GetProperty("properties").TryGetProperty("safety", out _);
