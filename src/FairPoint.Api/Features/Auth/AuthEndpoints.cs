@@ -21,6 +21,8 @@ public record LoginRequest(string Email, string Password, bool RememberMe);
 public record CodeRequest(string Code);
 public record EmailRequest(string Email);
 public record ResetPasswordRequest(string Email, string Token, string Password);
+public record LoginLinkRequest(string? Email, string? ReturnTo);
+public record LoginLinkConfirm(Guid Id, string? Secret);
 
 public static class AuthEndpoints
 {
@@ -35,7 +37,10 @@ public static class AuthEndpoints
     const int MaxAttempts = 5;
 
     // ponytail: in-memory, so the 3-an-hour cap is per API instance; move to Redis if we scale out.
-    static readonly PartitionedRateLimiter<string> ForgotLimiter = PartitionedRateLimiter.Create<string, string>(email =>
+    static readonly PartitionedRateLimiter<string> ForgotLimiter = PerEmailLimiter();
+    static readonly PartitionedRateLimiter<string> LinkLimiter = PerEmailLimiter();
+
+    static PartitionedRateLimiter<string> PerEmailLimiter() => PartitionedRateLimiter.Create<string, string>(email =>
         RateLimitPartition.GetFixedWindowLimiter(email, _ => new FixedWindowRateLimiterOptions { PermitLimit = 3, Window = TimeSpan.FromHours(1) }));
 
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
@@ -202,7 +207,69 @@ public static class AuthEndpoints
             return Results.Redirect("/arguments");
         });
 
-        g.MapPost("/login-link", Todo);            // court: one-time link that also creates the account
+        // The court's "Log in to vote": a one-time link by email that also creates the account. The same answer whatever
+        // happens, so it can't be used to find out who has an account.
+        g.MapPost("/login-link", async (LoginLinkRequest req, UserManager<User> users, AppDbContext db, IBackgroundJobClient jobs, IConfiguration cfg) =>
+        {
+            var email = req.Email?.Trim() ?? "";
+            if (!System.Net.Mail.MailAddress.TryCreate(email, out var parsed) || parsed.Address != email) return Problem(400, "Enter a valid email address.");
+            using var lease = LinkLimiter.AttemptAcquire(email.ToUpperInvariant());
+            if (!lease.IsAcquired) return Results.NoContent();
+
+            var now = DateTimeOffset.UtcNow;
+            var user = await users.FindByEmailAsync(email);
+            if (user is null)
+            {
+                // The form says continuing accepts the terms and confirms 18+, like the Google button.
+                var local = email.Split('@')[0];
+                user = new User
+                {
+                    UserName = email, Email = email, DisplayName = local.Length > 50 ? local[..50] : local,
+                    AgeConfirmedAt = now, TermsAcceptedAt = now, TermsVersion = TermsVersion,
+                };
+                if (!(await users.CreateAsync(user)).Succeeded) return Results.NoContent();
+                AppMetrics.SignUps.Add(1, new KeyValuePair<string, object?>("method", "link"));
+            }
+            if (user.ClosingAt is not null) return Results.NoContent();
+
+            // A new link replaces any older one.
+            await db.OneTimeCodes.Where(c => c.UserId == user.Id && c.Purpose == CodePurpose.LoginLink && c.UsedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedAt, now));
+            var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var row = new OneTimeCode { Id = Guid.NewGuid(), UserId = user.Id, Purpose = CodePurpose.LoginLink, CodeHash = Hash(secret), ExpiresAt = now + CodeLifetime };
+            db.OneTimeCodes.Add(row);
+            await db.SaveChangesAsync();
+
+            // The link opens a page with a button rather than logging in on GET: mail scanners open links to check
+            // them, and would use up a one-time link before its owner clicks it.
+            var link = $"{cfg["App:BaseUrl"]}/login/link?id={row.Id}&secret={secret}&returnTo={Uri.EscapeDataString(SafeReturn(req.ReturnTo))}";
+            SendEmail(jobs, email, EmailTemplates.LoginLink(link));
+            return Results.NoContent();
+        });
+
+        g.MapPost("/login-link/confirm", async (LoginLinkConfirm req, AppDbContext db, UserManager<User> users, SignInManager<User> signIn) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var row = await db.OneTimeCodes.SingleOrDefaultAsync(c => c.Id == req.Id && c.Purpose == CodePurpose.LoginLink);
+            if (row is null || row.UsedAt is not null || row.ExpiresAt < now
+                || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(row.CodeHash), Encoding.ASCII.GetBytes(Hash(req.Secret ?? ""))))
+                return Problem(400, "This login link has expired or was already used. Ask for a new one.");
+            row.UsedAt = now;
+            await db.SaveChangesAsync();
+
+            var user = await users.FindByIdAsync(row.UserId.ToString());
+            if (user is null || user.ClosingAt is not null || await users.IsLockedOutAsync(user))
+                return Problem(400, "This login link has expired or was already used. Ask for a new one.");
+            // The link proves the address. If someone else had signed up with it, their password goes first, as with Google.
+            if (user.EmailVerifiedAt is null)
+            {
+                if (await users.HasPasswordAsync(user)) await users.RemovePasswordAsync(user);
+                MarkVerified(user, now);
+                await users.UpdateAsync(user);
+            }
+            await signIn.SignInAsync(user, isPersistent: true);
+            return Results.Ok(MeResponse.From(user));
+        }).Produces<MeResponse>();
 
         // Same answer whether or not the email exists.
         g.MapPost("/forgot-password", async (EmailRequest req, UserManager<User> users, IBackgroundJobClient jobs, IConfiguration cfg) =>
@@ -215,13 +282,11 @@ public static class AuthEndpoints
                 {
                     var token = await users.GeneratePasswordResetTokenAsync(user);
                     var link = $"{cfg["App:BaseUrl"]}/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}";
-                    SendEmail(jobs, user.Email!, "Reset your FairPoint password",
-                        $"""<p>Someone asked to reset your password.</p><p><a href="{link}">Choose a new password</a></p><p>The link works for 30 minutes. If it wasn't you, ignore this email.</p>""");
+                    SendEmail(jobs, user.Email!, EmailTemplates.PasswordReset(link));
                 }
                 else
                 {
-                    SendEmail(jobs, user.Email!, "Signing in to FairPoint",
-                        $"""<p>Your account has no password. Sign in with the Google button you used before.</p><p><a href="{cfg["App:BaseUrl"]}/login">Go to login</a></p>""");
+                    SendEmail(jobs, user.Email!, EmailTemplates.NoPassword($"{cfg["App:BaseUrl"]}/login"));
                 }
             }
             return Results.NoContent();
@@ -245,11 +310,14 @@ public static class AuthEndpoints
                 MarkVerified(user, DateTimeOffset.UtcNow);
                 await users.UpdateAsync(user);
             }
-            SendEmail(jobs, user.Email!, "Your FairPoint password was changed",
-                "<p>Your password was just changed and every device was logged out.</p><p>If this wasn't you, reset your password again right away.</p>");
+            SendEmail(jobs, user.Email!, EmailTemplates.PasswordChanged());
             return Results.NoContent();
         });
     }
+
+    // Only a path on this site, so a link can't send someone elsewhere after logging in.
+    static string SafeReturn(string? path) =>
+        path is { Length: > 1 } && path[0] == '/' && path[1] is not ('/' or '\\') ? path : "/court";
 
     static string DisplayName(ClaimsPrincipal p, string email)
     {
@@ -290,10 +358,10 @@ public static class AuthEndpoints
         await db.SaveChangesAsync();
 
         var link = $"{cfg["App:BaseUrl"]}/api/auth/verify-email?token={Uri.EscapeDataString(LinkProtector(dp).Protect(row.Id.ToString()))}";
-        SendEmail(jobs, user.Email!, $"{code} is your FairPoint code",
-            $"""<p>Your code is <b>{code}</b>. It works for 15 minutes.</p><p><a href="{link}">Verify my email</a></p>""");
+        SendEmail(jobs, user.Email!, EmailTemplates.VerificationCode(code, link));
     }
 
-    static void SendEmail(IBackgroundJobClient jobs, string to, string subject, string html) =>
-        jobs.Enqueue<EmailSender>(s => s.SendAsync(to, subject, html));
+    // Account emails: always sent, whatever the user's email switches say.
+    static void SendEmail(IBackgroundJobClient jobs, string to, Email email) =>
+        jobs.Enqueue<EmailSender>(s => s.SendAsync(to, email.Subject, email.Html));
 }

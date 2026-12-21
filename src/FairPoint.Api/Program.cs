@@ -131,6 +131,8 @@ builder.Services.AddSingleton<MediaService>();
 builder.Services.AddScoped<AnalysisService>();
 builder.Services.AddScoped<ProcessingJobs>();
 builder.Services.AddScoped<CourtJobs>();
+builder.Services.AddScoped<NotificationJobs>();
+builder.Services.AddScoped<AccountJobs>();
 builder.Services.AddMemoryCache(); // the court owner page's hour-by-hour chart
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddSingleton<EmailSender>();
@@ -170,6 +172,8 @@ app.MapBillingEndpoints();
 
 RecurringJob.AddOrUpdate<ProcessingJobs>("cleanup-stale-media", j => j.CleanupStaleMedia(), Cron.Hourly());
 RecurringJob.AddOrUpdate<AuthJobs>("delete-unverified-accounts", j => j.DeleteUnverifiedAsync(CancellationToken.None), Cron.Daily());
+RecurringJob.AddOrUpdate<AccountJobs>("delete-closed-accounts", j => j.DeleteClosedAsync(CancellationToken.None), Cron.Daily(2));
+RecurringJob.AddOrUpdate<NotificationJobs>("delete-old-notifications", j => j.DeleteOldAsync(CancellationToken.None), Cron.Daily(3));
 RecurringJob.AddOrUpdate<CourtJobs>("court-daily-summary", j => j.DailySummaryAsync(CancellationToken.None), Cron.Daily(18));
 
 app.Run();

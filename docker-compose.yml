@@ -20,6 +20,12 @@ services:
       ConnectionStrings__Default: Host=postgres;Database=fairpoint;Username=postgres;Password=${POSTGRES_PASSWORD}
       Anthropic__ApiKey: ${ANTHROPIC_API_KEY}
       Email__ConnectionString: ${ACS_EMAIL_CONNECTION_STRING}
+      # SMTP wins over ACS when set; the same account as Grafana's alerts (e.g. Gmail with an app password).
+      Email__Smtp__Host: ${SMTP_HOST:-}
+      Email__Smtp__Port: ${SMTP_PORT:-587}
+      Email__Smtp__User: ${SMTP_USER:-}
+      Email__Smtp__Password: ${SMTP_PASSWORD:-}
+      Email__From: ${SMTP_FROM:-hello@fairpoint.app}
       Stripe__SecretKey: ${STRIPE_SECRET_KEY}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET}
       Auth__Google__ClientId: ${GOOGLE_CLIENT_ID}

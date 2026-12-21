@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FairPoint.Api.Features.Court;
 
-public class CourtJobs(AppDbContext db, NotificationService notifications, IConfiguration config)
+public class CourtJobs(AppDbContext db, NotificationService notifications)
 {
     // Daily, for open cases whose owner kept the summary on, and only when there were new votes.
     // The case name is the one shown in public; no script text goes in the email.
@@ -19,8 +19,8 @@ public class CourtJobs(AppDbContext db, NotificationService notifications, IConf
         foreach (var c in cases)
         {
             var total = c.VotesA + c.VotesB;
-            await notifications.EmailAsync(c.OwnerId, s => s.DailySummary, $"Your court case: {c.New:N0} new votes today",
-                $"""<p>#{c.CaseNo:D4} {System.Net.WebUtility.HtmlEncode(c.Name)} got {c.New:N0} new votes. Partner A has {Math.Round(100.0 * c.VotesA / total)}% of {total:N0} so far.</p><p><a href="{config["App:BaseUrl"]}/court/{c.CaseNo}/owner">See your case</a></p>""", ct);
+            await notifications.EmailAsync(c.OwnerId, s => s.DailySummary, EmailTemplates.DailySummary(c.CaseNo, c.Name, c.New, total,
+                (int)Math.Round(100.0 * c.VotesA / total), notifications.Url($"/court/{c.CaseNo}/owner"), notifications.Url(NotificationService.SettingsPath)), ct);
         }
     }
 
