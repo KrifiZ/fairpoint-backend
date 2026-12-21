@@ -61,11 +61,11 @@ Uploads and live recordings take the same path after the audio is on the server,
 
 **Text path**
 
-1. The user pastes the conversation or uploads a chat export, from WhatsApp or Messenger, as .txt or .zip (the .zip is unpacked and only the chat text is read; attached media is ignored and deleted). Limit: 50,000 characters.
+1. The user pastes the conversation or uploads a chat export as .txt, .md (Windows) or .zip from WhatsApp, or .json or .zip from Messenger, which has no .txt export (only the chat text in the .zip is read; attached media is never unpacked). Limit: 50,000 characters.
 2. A parser reads the sender name and timestamp of each message. Pasted text without names asks the user to mark who wrote which lines.
 3. Exactly two senders are required. A group chat is rejected with a clear message.
 4. The user confirms which sender is which, and the job skips straight to step 6 (Analyse) of the upload path. There is no audio, speech-to-text or speaker labelling, so text arguments are faster and cheaper.
-5. The original pasted text is deleted after analysis, the same as audio. Only the message list (as the transcript), the script and the verdict are kept.
+5. The original text is never stored: it is read in one request and forgotten. Only the message list (as the transcript), the script and the verdict are kept.
 
 **Queue and fallback**
 
@@ -136,7 +136,8 @@ The API is REST under `/api`, plus two SignalR hubs so the browser never polls. 
 | POST | /api/auth/reset-password | New password, with an option to log out all other devices |
 | GET, DELETE | /api/me | Profile; DELETE closes the account |
 | GET | /api/me/usage | Arguments used this month and the plan limit |
-| POST | /api/arguments | Create an argument: source, consent, title, language, email\_when\_done, post\_after\_verdict, and the chat text for text arguments. Checks the quota |
+| POST | /api/arguments/parse-chat | Read a chat export or pasted text and return its messages to check. Saves nothing |
+| POST | /api/arguments | Create an argument: source, consent, title, language, email\_when\_done, post\_after\_verdict, and the checked messages for text arguments. Checks the quota |
 | PUT | /api/arguments/{id}/upload | Upload a file in parts (resumable) |
 | POST | /api/arguments/{id}/chunks/{seq} | Send one 30-second live chunk |
 | POST | /api/arguments/{id}/stop | End a live recording and start the final pass |

@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using System.Text.Json;
 using FairPoint.Api.Common;
 using FairPoint.Api.Data;
 using FairPoint.Api.Domain;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FairPoint.Api.Features.Auth;
 using FairPoint.Api.Features.Me;
@@ -9,7 +11,8 @@ using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Arguments;
 
-public record CreateArgumentRequest(ArgumentSource? Source, string? Title, string? Language, bool Consent, bool EmailWhenDone, bool PostAfterVerdict);
+public record CreateArgumentRequest(ArgumentSource? Source, string? Title, string? Language, bool Consent, bool EmailWhenDone, bool PostAfterVerdict,
+    List<ChatMessage>? Messages = null); // text arguments only: the list from /parse-chat, with a sender on every message
 public record ArgumentCreated(Guid Id, string Status);
 
 public static class ArgumentEndpoints
@@ -21,7 +24,25 @@ public static class ArgumentEndpoints
     {
         var g = app.MapGroup("/api/arguments").WithTags("Arguments").RequireAuthorization();
 
-        // TODO #13: take the chat text here and queue the analysis; until then a text argument stays Queued.
+        // Reads a chat export or pasted text and returns its messages for the user to check. Saves nothing.
+        // No antiforgery token needed: the session cookie is SameSite=Lax and this changes nothing.
+        // ponytail: files stop at Kestrel's 30 MB default, enough for an export without media.
+        g.MapPost("/parse-chat", async (IFormFile? file, [FromForm] string? text, CancellationToken ct) =>
+        {
+            try
+            {
+                var chat = ChatParser.Parse(file is null ? text ?? "" : await ChatParser.ReadFileAsync(file, ct));
+                AppMetrics.ChatsParsed.Add(1, new KeyValuePair<string, object?>("result", chat.Format));
+                return Results.Ok(chat);
+            }
+            catch (ChatException e)
+            {
+                AppMetrics.ChatsParsed.Add(1, new KeyValuePair<string, object?>("result", "rejected"));
+                return Problem(400, e.Message);
+            }
+        }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).RequireRateLimiting("upload").DisableAntiforgery().Produces<ParsedChat>();
+
+        // TODO #9: queue AnalyseAsync for text; until then a text argument stays Queued.
         g.MapPost("/", async (CreateArgumentRequest req, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
         {
             if (req.Source is not { } source) return Problem(400, "Choose how to add the argument: record, upload or text.");
@@ -30,6 +51,11 @@ public static class ArgumentEndpoints
             if (title?.Length > MaxTitleLength) return Problem(400, $"Keep the title under {MaxTitleLength} characters.");
             var language = req.Language ?? "auto";
             if (!Languages.Contains(language)) return Problem(400, "Choose one of the listed languages, or auto-detect.");
+
+            var messages = source == ArgumentSource.Text ? req.Messages ?? [] : null;
+            if (messages is not null)
+                try { ChatParser.Check(messages); }
+                catch (ChatException e) { return Problem(400, e.Message); }
 
             // Locks the user's row until commit, so parallel requests are counted one after another and can't slip past the quota.
             var userId = p.UserId();
@@ -50,6 +76,16 @@ public static class ArgumentEndpoints
                 Status = source == ArgumentSource.Text ? ArgumentStatus.Queued : ArgumentStatus.Uploading,
                 EmailWhenDone = req.EmailWhenDone, PostAfterVerdict = req.PostAfterVerdict,
             };
+            if (messages is not null)
+            {
+                var senders = ChatParser.Senders(messages);
+                (arg.SpeakerAName, arg.SpeakerBName, arg.MessageCount) = (senders[0], senders[1], messages.Count);
+                arg.Transcript = new Transcript
+                {
+                    Segments = JsonSerializer.SerializeToDocument(
+                        messages.Select(m => new { speaker = m.Sender == senders[0] ? "A" : "B", text = m.Text, at = m.At })),
+                };
+            }
             db.Arguments.Add(arg);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
