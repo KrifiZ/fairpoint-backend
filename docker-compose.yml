@@ -1,15 +1,22 @@
-# One VPS, Docker Compose, nginx in front. Secrets come from .env (never committed).
+# One server, Docker Compose, nginx in front of everything. Secrets come from .env (never committed).
+# Images come from GHCR, tagged with the commit; TAG is set by deploy/deploy.sh.
 services:
   nginx:
+    restart: unless-stopped
     image: nginx:1.27-alpine
-    ports: ["80:80", "443:443"]
+    # Only the Cloudflare tunnel on the same machine talks to nginx.
+    ports: ["127.0.0.1:8090:80"]
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./web:/usr/share/nginx/html:ro
     depends_on: [api]
 
   api:
+    restart: unless-stopped
+    image: ghcr.io/krifiz/fairpoint-api:${TAG:-latest}
     build: { context: ., dockerfile: src/FairPoint.Api/Dockerfile }
     environment:
+      App__BaseUrl: ${APP_BASE_URL}
       ConnectionStrings__Default: Host=postgres;Database=fairpoint;Username=postgres;Password=${POSTGRES_PASSWORD}
       Anthropic__ApiKey: ${ANTHROPIC_API_KEY}
       Email__ConnectionString: ${ACS_EMAIL_CONNECTION_STRING}
@@ -21,22 +28,30 @@ services:
     depends_on: [postgres, stt]
 
   postgres:
+    restart: unless-stopped
     image: postgres:18
     environment:
       POSTGRES_DB: fairpoint
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes: [pgdata:/var/lib/postgresql]
+    # deploy.sh waits for this before it runs migrations.
+    healthcheck: { test: pg_isready -U postgres, interval: 2s, retries: 30 }
     ports: ["127.0.0.1:5432:5432"]
 
   stt:
+    restart: unless-stopped
+    image: ghcr.io/krifiz/fairpoint-stt:${TAG:-latest}
     build: ./stt
-    volumes: [media:/data/media]
+    # The Whisper model is downloaded once and kept across deploys.
+    volumes: [media:/data/media, models:/root/.cache/huggingface]
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.5.0
     volumes: [./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro, promdata:/prometheus]
 
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:12.1.0
     ports: ["127.0.0.1:3000:3000"]
     environment:
@@ -48,6 +63,7 @@ services:
 
 volumes:
   media:
+  models:
   keys:
   pgdata:
   promdata:

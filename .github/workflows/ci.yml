@@ -21,3 +21,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pipx run ruff check stt
+
+  # On main only: build arm64 images, then deploy on the server through its self-hosted runner.
+  images:
+    if: github.event_name == 'push'
+    needs: [api, stt]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    strategy:
+      matrix:
+        include:
+          - { name: api, context: ., file: src/FairPoint.Api/Dockerfile }
+          - { name: stt, context: stt, file: stt/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/krifiz/fairpoint-${{ matrix.name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    needs: images
+    runs-on: [self-hosted, fairpoint]
+    concurrency: deploy
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy compose files to /opt/fairpoint
+        run: cp -r docker-compose.yml deploy /opt/fairpoint/
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: /opt/fairpoint/deploy/deploy.sh ${{ github.sha }}
