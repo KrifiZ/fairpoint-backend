@@ -46,7 +46,7 @@ public class ParseChatEndpointTests(ApiFactory api)
     }
 
     [Fact]
-    public async Task ATextArgumentGetsItsScriptInTheBackground()
+    public async Task ATextArgumentGetsItsScriptAndVerdictInTheBackground()
     {
         var (client, _) = await api.SignUpAsync();
         var created = (await (await client.PostAsJsonAsync("/api/arguments", new
@@ -60,9 +60,9 @@ public class ParseChatEndpointTests(ApiFactory api)
         for (var i = 0; i < 80 && done?.Status != Domain.ArgumentStatus.Done; i++, await Task.Delay(500))
             done = await api.WithDbAsync(db => db.Arguments.Include(a => a.Result).SingleAsync(a => a.Id == created.Id));
         Assert.Equal(Domain.ArgumentStatus.Done, done!.Status);
-        Assert.Equal(("claude-sonnet-5-5", 0.007m, "Dishes"), (done.Result!.Model, done.Result.CostUsd, done.Result.Summary.RootElement.GetProperty("topic").GetString()));
-        Assert.Null(done.Result.Verdict);
-        Assert.Contains(api.Claude.Requests, r => r.Body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!.Contains("B (Leo): I did yesterday"));
+        Assert.Equal(("claude-sonnet-5-5", 0.014m, 2000, "Dishes"), (done.Result!.Model, done.Result.CostUsd, done.Result.TokensIn, done.Result.Summary.RootElement.GetProperty("topic").GetString()));
+        Assert.Equal(81, done.Result.Verdict!.RootElement.GetProperty("winRate").GetProperty("a").GetInt32());
+        Assert.Contains(api.Claude.Requests, r => r.Body.RootElement.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("text").GetString()!.Contains("B (Leo): I did yesterday"));
     }
 
     [Fact]

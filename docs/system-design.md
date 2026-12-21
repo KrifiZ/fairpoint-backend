@@ -78,13 +78,37 @@ Uploads and live recordings take the same path after the audio is on the server,
 
 ## Verdict, script and summary
 
-The AI step makes two calls to Claude Sonnet 5.5, each returning structured JSON. The first writes the script and summary, and the second judges the verdict from the full speaker-labelled transcript. All output is in the conversation's own language.
+The AI step makes two calls to Claude Sonnet 5.5, each returning structured JSON. The first writes the script and summary, and the second judges the verdict from the full speaker-labelled transcript, not from the script, so a condensed retelling can't tilt it. The transcript is sent and paid for twice. Prompt caching doesn't help: the response schema is part of the cached prefix, so two calls with different schemas share nothing. All output is in the conversation's own language.
 
 **Script.** Two columns: the speaker, then a condensed third-person retelling of each turn ("Asks what is needed to start…"). Short direct quotes appear only for key lines. Filler, repeats and crosstalk are dropped, and consecutive turns on one point are merged.
 
 **Summary.** The topic of the argument, each person's position in 1 to 2 sentences, and where they ended up (agreed, compromise or unresolved).
 
-**Verdict: fair arguing.** Each person gets a score from 0 to 10 on four criteria, each with a one-line reason. The four criteria have equal weight. The verdict also names the moments that decided it: a quote with its speaker and time, a tag such as MOVING THE GOALPOSTS −1 or CONTRADICTION DETECTED, and a one-line reason.
+**Verdict: fair arguing.** Each person gets a score from 0 to 10 on four criteria, each with a one-line reason. The four criteria have equal weight. The verdict also names the 1 to 5 moments that decided it: a quote with its speaker and time, a tag from a fixed list, and a one-line reason. The frontend shows each tag as a label with its effect:
+
+| Tag | Label | Criterion |
+| --- | --- | --- |
+| old\_fight | OLD FIGHT DRAGGED IN −1 | On topic |
+| changing\_subject | CHANGING THE SUBJECT −1 | On topic |
+| back\_on\_topic | BACK ON TOPIC +1 | On topic |
+| names\_real\_issue | NAMES THE REAL ISSUE +1 | On topic |
+| not\_listening | NOT LISTENING −1 | Listening |
+| putting\_words\_in\_mouth | PUTTING WORDS IN THEIR MOUTH −1 | Listening |
+| acknowledges\_other\_side | HEARD THE OTHER SIDE +1 | Listening |
+| asks\_to\_understand | ASKS TO UNDERSTAND +1 | Listening |
+| moving\_goalposts | MOVING THE GOALPOSTS −1 | Consistency |
+| contradiction | CONTRADICTION DETECTED −1 | Consistency |
+| compromise\_offered | COMPROMISE OFFERED +1 | Consistency |
+| concedes\_fair\_point | CONCEDES A FAIR POINT +1 | Consistency |
+| always\_never | ALWAYS / NEVER −1 | Respect |
+| insult | INSULT −2 | Respect |
+| contempt | CONTEMPT −2 | Respect |
+| walking\_out | WALKING OUT −2 | Respect |
+| apology | APOLOGY +1 | Respect |
+| calm\_feelings | SAYS HOW THEY FEEL +1 | Respect |
+| de\_escalates | DE-ESCALATES +1 | Respect |
+
+The label is for display: the scores are given per criterion, not added up from the moments. The list has nearly as many good tags as bad ones (9 and 10), because a list of faults alone makes Claude hunt for faults and leaves no way to credit the person who repairs the argument.
 
 | Criterion | What it measures | Weight |
 | --- | --- | --- |
@@ -97,7 +121,7 @@ The AI step makes two calls to Claude Sonnet 5.5, each returning structured JSON
 
 **Verdict page actions.** Rename people (the stored speaker names), take it to the court, download the script (Pro, as PDF or text), and delete the argument. The page also shows when the source file was deleted, which comes from `media_deleted_at`.
 
-**Safety.** The verdict call also checks for threats, abuse, coercion or self-harm. If any are found, no winner or score is shown. The user sees a short, neutral message with support resources for their country, and the argument cannot be made public.
+**Safety.** The verdict call also checks for threats, abuse, coercion or self-harm. If any are found, or Claude declines to judge the conversation, no winner or score is shown. The user sees a short, neutral message with support resources for their country, and the argument cannot be made public.
 
 ## Data model
 
