@@ -25,7 +25,7 @@ public record Split(int VotesA, int VotesB, int APct);
 public record ReasonShare(string Reason, int Pct);
 public record VoterStats(int Votes, int AgreedWithCrowd, int AgreedWithAi);
 public record DocketRow(int CaseNo, string Name, string Topic, string Source, int? MessageCount, int? DurationMin,
-    DateTimeOffset OpenedAt, DateTimeOffset ClosesAt, int Votes, bool CloseCall, Side? YourVote, Split? Split);
+    DateTimeOffset OpenedAt, DateTimeOffset ClosesAt, int Votes, bool CloseCall, Side? YourVote, Split? Split, bool IsOwner);
 public record DocketPage(List<DocketRow> Items, int? NextCursor);
 public record CaseView(int CaseNo, string Name, string Topic, string Status, string Source, int? MessageCount, int? DurationMin,
     DateTimeOffset OpenedAt, DateTimeOffset ClosesAt, int Votes, JsonDocument Script, JsonDocument Summary, Side? YourVote, Split? Split, bool IsOwner);
@@ -88,7 +88,7 @@ public static class CourtEndpoints
             var list = ordered.ToList();
             var page = list.Skip(skip).Take(PageSize).Select(r => new DocketRow(r.CaseNo, r.Name, r.Topic, r.Source.ToString(), r.MessageCount,
                 Minutes(r.DurationSec), r.OpenedAt, r.ClosesAt, r.Split.VotesA + r.Split.VotesB, r.CloseCall, r.Mine,
-                r.Mine is null && !r.Own ? null : r.Split)).ToList();
+                r.Mine is null && !r.Own ? null : r.Split, r.Own)).ToList();
             return Results.Ok(new DocketPage(page, skip + PageSize < list.Count ? skip + PageSize : null));
         }).Produces<DocketPage>();
 
