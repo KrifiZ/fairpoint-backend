@@ -432,7 +432,6 @@ namespace FairPoint.Api.Data.Migrations
                         .HasColumnName("tokens_out");
 
                     b.Property<JsonDocument>("Verdict")
-                        .IsRequired()
                         .HasColumnType("jsonb")
                         .HasColumnName("verdict");
 

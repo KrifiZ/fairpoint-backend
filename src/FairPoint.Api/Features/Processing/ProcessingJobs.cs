@@ -1,8 +1,10 @@
 using FairPoint.Api.Data;
+using System.Text.Json;
 using FairPoint.Api.Domain;
 using FairPoint.Api.Hubs;
 using Hangfire;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 
 namespace FairPoint.Api.Features.Processing;
 
@@ -40,13 +42,36 @@ public class ProcessingJobs(
     public Task FinishRecordingAsync(Guid argumentId, CancellationToken ct) =>
         throw new NotImplementedException();
 
-    // Step 6 for all three sources, then step 7 cleanup.
+    // Step 6 for all three sources, then step 7 cleanup. Each try is a paid Claude call, and the SDK already retries twice.
+    [AutomaticRetry(Attempts = 1)]
     public async Task AnalyseAsync(Guid argumentId, CancellationToken ct)
     {
-        var arg = await db.Arguments.FindAsync([argumentId], ct) ?? throw new InvalidOperationException("argument gone");
+        var arg = await db.Arguments.Include(a => a.Transcript).Include(a => a.Result).SingleOrDefaultAsync(a => a.Id == argumentId, ct)
+            ?? throw new InvalidOperationException("argument gone");
         await SetStatus(arg, ArgumentStatus.Writing, step: 4, ct);
-        // TODO: analysis.WriteScriptAsync (stream ScriptLine events), then Scoring + analysis.JudgeAsync.
-        _ = analysis;
+
+        ScriptResult script;
+        try { script = await analysis.WriteScriptAsync(arg, arg.Transcript!.Segments, ct); }
+        catch (AnalysisRefusedException)
+        {
+            // Retrying won't change the answer. #14 adds the Failed event and the retry button.
+            arg.Status = ArgumentStatus.Failed;
+            arg.Error = "We couldn't analyse this conversation.";
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+        arg.Result = new Result
+        {
+            Script = JsonSerializer.SerializeToDocument(script.Script, JsonSerializerOptions.Web),
+            Summary = JsonSerializer.SerializeToDocument(script.Summary, JsonSerializerOptions.Web),
+            Model = script.Usage.Model, TokensIn = script.Usage.TokensIn, TokensOut = script.Usage.TokensOut, CostUsd = script.Usage.CostUsd,
+        };
+        await db.SaveChangesAsync(ct);
+        // ponytail: lines go out together once the script is written; stream them one by one if the wait feels long.
+        foreach (var line in script.Script)
+            await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("ScriptLine", line, ct);
+
+        // TODO #10: Scoring + analysis.JudgeAsync. Until then the argument is Done with a script and no verdict.
 
         media.DeleteAll(argumentId);
         arg.MediaDeletedAt = DateTimeOffset.UtcNow;
