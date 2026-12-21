@@ -1,6 +1,6 @@
 namespace FairPoint.Api.Domain;
 
-public enum NotificationType { VerdictReady, CourtVotes, CaseClosed, ProActive, EmailVerified, Quota }
+public enum NotificationType { VerdictReady, CourtVotes, CaseClosed, ProActive, EmailVerified, Quota, ProcessingFailed }
 
 public class Notification
 {
