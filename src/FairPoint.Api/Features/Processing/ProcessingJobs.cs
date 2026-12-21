@@ -46,8 +46,8 @@ public class ProcessingJobs(
     [AutomaticRetry(Attempts = 1)]
     public async Task AnalyseAsync(Guid argumentId, CancellationToken ct)
     {
-        var arg = await db.Arguments.Include(a => a.Transcript).Include(a => a.Result).SingleOrDefaultAsync(a => a.Id == argumentId, ct)
-            ?? throw new InvalidOperationException("argument gone");
+        var arg = await db.Arguments.Include(a => a.Transcript).Include(a => a.Result).SingleOrDefaultAsync(a => a.Id == argumentId, ct);
+        if (arg is null) return; // deleted while it waited in the queue
         await SetStatus(arg, ArgumentStatus.Writing, step: 4, ct);
 
         var transcript = arg.Transcript!.Segments;
