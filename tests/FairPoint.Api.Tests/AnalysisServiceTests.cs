@@ -44,6 +44,17 @@ public class AnalysisServiceTests
     }
 
     [Fact]
+    public async Task ARecordingWithoutNamesSendsNoPlaceholderNames()
+    {
+        // Speech segments carry seconds from the start, and nobody has named the voices yet.
+        var (service, fake) = Make();
+        var speech = JsonDocument.Parse("""[{"speaker":"A","start":5.2,"end":7.0,"text":"Znowu naczynia"},{"speaker":"B","start":65,"end":66,"text":"Zasnąłem"}]""");
+        await service.WriteScriptAsync(new Argument(), speech, default);
+        Assert.Equal("<transcript>\n[00:05] A: Znowu naczynia\n[01:05] B: Zasnąłem\n</transcript>",
+            fake.Requests[0].Body.RootElement.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task MomentTagsComeFromTheFixedList()
     {
         var (service, fake) = Make();

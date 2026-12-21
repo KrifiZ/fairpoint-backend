@@ -1,0 +1,28 @@
+A|You booked the flights without asking me. We agreed to decide on the holiday together.
+B|The prices were going up every hour. I had to grab them before they doubled.
+A|You could have sent me a message. It takes ten seconds to ask.
+B|You were in a meeting all afternoon. I did try to call you twice.
+A|Then you wait until the evening. A few hours would not have changed anything.
+B|It would have. The same flights are now two hundred euros more expensive.
+A|That is not the point. The point is that it is my holiday too.
+B|I know it is. And I picked a place you said you wanted to visit last year.
+A|I said that last year. This year I wanted somewhere quiet, not a big city.
+B|You never told me that. How was I supposed to know you changed your mind?
+A|I mentioned it at dinner with your sister. You were on your phone.
+B|So now this is about my phone? We were talking about flights.
+A|It is about listening. You make plans for both of us and then expect me to be happy.
+B|That is not fair. Last month you chose the restaurant, the hotel and the date for the wedding.
+A|Those were small things. This is two weeks of our time and a lot of money.
+B|Fine. What do you want me to do now? Cancel everything?
+A|I do not want to cancel. I want you to understand why I am upset.
+B|I understand that you feel left out. I should have asked, even if it meant paying more.
+A|Thank you. That is all I wanted to hear.
+B|Can we at least look at the trip together now? Maybe there are quiet places near the city.
+A|There is a lake about an hour away. We could spend half of the time there.
+B|That sounds good. I will look for a small hotel by the lake tonight.
+A|And next time we decide together, even if the prices go up.
+B|Agreed. Next time I send you a message and we decide within a day.
+A|Within a day is fair. And I will try to answer faster when you ask.
+B|Deal. So, the lake for one week and the city for the other?
+A|The lake for one week. Let us see the city for four days and rest for the last three.
+B|Perfect. I am glad we talked about it instead of staying angry all evening.

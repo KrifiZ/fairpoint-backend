@@ -16,8 +16,11 @@ public class Argument
     public ArgumentStatus Status { get; set; }
     public int? DurationSec { get; set; }
     public int? MessageCount { get; set; }
-    public string SpeakerAName { get; set; } = "Speaker 1";
-    public string SpeakerBName { get; set; } = "Speaker 2";
+    public const string DefaultSpeakerA = "Speaker 1", DefaultSpeakerB = "Speaker 2";
+    public string SpeakerAName { get; set; } = DefaultSpeakerA;
+    public string SpeakerBName { get; set; } = DefaultSpeakerB;
+    // A recording has no names until the user gives them, after the script is written.
+    public bool HasNames => (SpeakerAName, SpeakerBName) != (DefaultSpeakerA, DefaultSpeakerB);
     public DateTimeOffset ConsentAt { get; set; }
     public bool EmailWhenDone { get; set; }
     public bool PostAfterVerdict { get; set; }

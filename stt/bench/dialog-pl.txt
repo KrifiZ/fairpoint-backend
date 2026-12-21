@@ -1,0 +1,38 @@
+A|Znowu zostawiłeś naczynia w zlewie. Prosiłam cię o to wczoraj i przedwczoraj.
+B|Miałem je umyć po meczu, ale zasnąłem. Przecież to nie jest koniec świata.
+A|Nie chodzi o naczynia. Chodzi o to, że zawsze muszę ci o wszystkim przypominać.
+B|Zawsze? Naprawdę zawsze? W sobotę sam posprzątałem całą łazienkę i nikt mi nie podziękował.
+A|Dobrze, łazienka była zrobiona. Ale potem przez cały tydzień nic.
+B|Bo w tym tygodniu pracowałem do dziewiętnastej. Wracałem zmęczony i chciałem chwilę odpocząć.
+A|Ja też pracuję. Też wracam zmęczona, a mimo to gotuję obiad i robię pranie.
+B|Nikt cię nie prosi, żebyś gotowała codziennie. Możemy zamówić jedzenie.
+A|Za każdym razem zamawiać? To kosztuje majątek. W zeszłym miesiącu wydaliśmy na to prawie tysiąc złotych.
+B|No to może ustalmy, kto gotuje w które dni. Wtedy nie będzie kłótni.
+A|Próbowaliśmy tego w marcu. Wytrzymałeś dwa tygodnie.
+B|Bo zmieniła mi się zmiana w pracy. To nie była moja wina.
+A|Zawsze jest jakiś powód. Raz praca, raz mecz, raz zmęczenie.
+B|A ty zawsze wyciągasz stare sprawy. Rozmawiamy o naczyniach, a ty mówisz o marcu.
+A|Bo to się powtarza. Nie chcę rozmawiać o jednym zlewie, tylko o tym, jak dzielimy obowiązki.
+B|Dobrze, rozumiem. To powiedz konkretnie, czego ode mnie oczekujesz.
+A|Chcę, żebyś sam zauważał, co trzeba zrobić. Bez listy i bez przypominania.
+B|Ale ja naprawdę nie widzę tego samego co ty. Dla mnie dwa talerze w zlewie to nie bałagan.
+A|Dla mnie to jest bałagan. I czuję się, jakbym mieszkała z kolejnym dzieckiem.
+B|To było niepotrzebne. Nie jestem dzieckiem, tylko mam inne standardy.
+A|Przepraszam, to było za ostre. Po prostu jestem tym zmęczona.
+B|Wiem. Ja też nie lubię, kiedy się o to kłócimy. Może zrobimy tablicę na lodówce?
+A|Tablica nic nie da, jeśli nie będziesz na nią patrzył.
+B|Będę patrzył. Obiecuję, że przez miesiąc będę zmywał po każdym obiedzie.
+A|A pranie? Pranie też się samo nie rozwiesza.
+B|Pranie mogę robić w weekendy. W tygodniu nie dam rady, bo wracam za późno.
+A|Dobrze, weekendy są twoje. Ale w niedzielę wieczorem, nie w poniedziałek rano.
+B|Zgoda. I jeszcze jedno. Chciałbym, żebyś mówiła mi wprost, zamiast czekać, aż się wkurzysz.
+A|Mówię wprost. Tylko że ty wtedy mówisz, że zaraz, i to zaraz trwa trzy dni.
+B|Masz rację, to zaraz bywa długie. Postaram się robić rzeczy od razu.
+A|Zobaczymy. Nie chcę obietnic, chcę zobaczyć, że coś się zmienia.
+B|Rozumiem. To zacznę od dzisiaj. Umyję te naczynia teraz, zanim pójdziemy spać.
+A|Dziękuję. I przepraszam za to dziecko. Nie myślę tak o tobie.
+B|Wiem. Ja przepraszam za ten mecz. Mogłem umyć przed meczem, a nie po.
+A|Może w piątek obejrzymy coś razem, zamiast ty mecz, a ja serial osobno?
+B|Chętnie. Wybierz film, ja zamówię pizzę. Ale tylko jedną, bo budżet.
+A|Jedną. I sałatkę, żeby nie było, że jemy same śmieci.
+B|Dobrze, pizza i sałatka. Widzisz, umiemy się dogadać.

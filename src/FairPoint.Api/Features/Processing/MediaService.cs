@@ -32,6 +32,9 @@ public class MediaService(IConfiguration config)
         return wav;
     }
 
+    // ffmpeg's output: 16 kHz, mono, 16-bit, so 32,000 bytes a second (the header is a rounding error).
+    public static double WavSeconds(string wav) => new FileInfo(wav).Length / 32000.0;
+
     public void DeleteAll(Guid argumentId)
     {
         var dir = Path.Combine(_root, argumentId.ToString("N"));
