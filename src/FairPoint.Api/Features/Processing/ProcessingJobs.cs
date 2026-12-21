@@ -1,6 +1,7 @@
 using FairPoint.Api.Data;
 using System.Text.Json;
 using FairPoint.Api.Domain;
+using FairPoint.Api.Features.Notifications;
 using FairPoint.Api.Hubs;
 using Hangfire;
 using Microsoft.AspNetCore.SignalR;
@@ -16,7 +17,10 @@ public class ProcessingJobs(
     SpeechToTextClient stt,
     AnalysisService analysis,
     IHubContext<ProgressHub> progress,
-    IBackgroundJobClient jobs)
+    IBackgroundJobClient jobs,
+    NotificationService notifications,
+    IConfiguration config,
+    ILogger<ProcessingJobs> log)
 {
     const int Steps = 6;
 
@@ -42,12 +46,26 @@ public class ProcessingJobs(
     public Task FinishRecordingAsync(Guid argumentId, CancellationToken ct) =>
         throw new NotImplementedException();
 
-    // Step 6 for all three sources, then step 7 cleanup. Each try is a paid Claude call, and the SDK already retries twice.
-    [AutomaticRetry(Attempts = 1)]
+    // Step 6 for all three sources, then step 7 cleanup. No Hangfire retry: each try is a paid Claude call and the SDK
+    // already retries twice, so a failure goes straight to Failed and the user decides with the retry button.
+    // A server shutdown cancels ct instead; that is not a failure, and Hangfire runs the job again after the restart.
+    [AutomaticRetry(Attempts = 0)]
     public async Task AnalyseAsync(Guid argumentId, CancellationToken ct)
     {
         var arg = await db.Arguments.Include(a => a.Transcript).Include(a => a.Result).SingleOrDefaultAsync(a => a.Id == argumentId, ct);
         if (arg is null) return; // deleted while it waited in the queue
+        try { await AnalyseAsync(arg, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            // Exception messages never carry transcript text: the prompt is not part of them.
+            log.LogError(e, "Analysis failed for argument {ArgumentId}", argumentId);
+            await FailAsync(arg, e is AnalysisRefusedException ? "We couldn't analyse this conversation." : "Something went wrong on our side.", ct);
+        }
+    }
+
+    async Task AnalyseAsync(Argument arg, CancellationToken ct)
+    {
+        var argumentId = arg.Id;
         await SetStatus(arg, ArgumentStatus.Writing, step: 4, ct);
 
         var transcript = arg.Transcript!.Segments;
@@ -55,16 +73,7 @@ public class ProcessingJobs(
         // A retry after a failed verdict keeps the script it already paid for.
         if (arg.Result is null)
         {
-            ScriptResult script;
-            try { script = await analysis.WriteScriptAsync(arg, transcript, ct); }
-            catch (AnalysisRefusedException)
-            {
-                // Retrying won't change the answer. #14 adds the Failed event and the retry button.
-                arg.Status = ArgumentStatus.Failed;
-                arg.Error = "We couldn't analyse this conversation.";
-                await db.SaveChangesAsync(ct);
-                return;
-            }
+            var script = await analysis.WriteScriptAsync(arg, transcript, ct);
             arg.Result = new Result
             {
                 Script = JsonSerializer.SerializeToDocument(script.Script, JsonSerializerOptions.Web),
@@ -92,6 +101,41 @@ public class ProcessingJobs(
         arg.DoneAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("Done", ct);
+
+        var link = $"/arguments/{argumentId}";
+        await notifications.NotifyAsync(arg.OwnerId, NotificationType.VerdictReady, "Your verdict is ready", Name(arg), link, ct);
+        if (arg.EmailWhenDone) await EmailAsync(arg.OwnerId, "Your verdict is ready",
+            $"""<p>FairPoint has finished reading your argument.</p><p><a href="{config["App:BaseUrl"]}{link}">See the verdict</a></p>""", ct);
+    }
+
+    // Written with ExecuteUpdate, so whatever the failed step left half-done in the change tracker is not saved with it.
+    // The script stays if it was written, so a retry only pays for the verdict.
+    async Task FailAsync(Argument arg, string reason, CancellationToken ct)
+    {
+        media.DeleteAll(arg.Id);
+        var now = DateTimeOffset.UtcNow;
+        await db.Arguments.Where(a => a.Id == arg.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.Status, ArgumentStatus.Failed)
+            .SetProperty(a => a.Error, reason)
+            .SetProperty(a => a.MediaDeletedAt, now), ct);
+        await progress.Clients.Group(ProgressHub.Group(arg.Id)).SendAsync("Failed", new { reason }, ct);
+
+        var link = $"/arguments/{arg.Id}";
+        await notifications.NotifyAsync(arg.OwnerId, NotificationType.ProcessingFailed, "We couldn't finish your argument", reason, link, ct);
+        // Always emailed (unless verdict emails are off): they may have closed the tab expecting a verdict.
+        await EmailAsync(arg.OwnerId, "We couldn't finish your argument",
+            $"""<p>{reason}</p><p><a href="{config["App:BaseUrl"]}{link}">Try again</a></p>""", ct);
+    }
+
+    // Titles and names are the user's own words, never the transcript, so they can go in a notification.
+    static string Name(Argument a) => a.Title ?? $"{a.SpeakerAName} vs {a.SpeakerBName}";
+
+    // Never put transcript or script text in an email.
+    async Task EmailAsync(Guid userId, string subject, string html, CancellationToken ct)
+    {
+        var wants = await db.NotificationSettings.Where(n => n.UserId == userId).Select(n => (bool?)n.VerdictReady).SingleOrDefaultAsync(ct) ?? true;
+        var to = await db.Users.Where(u => u.Id == userId).Select(u => u.Email).SingleAsync(ct);
+        if (wants && to is not null) jobs.Enqueue<EmailSender>(e => e.SendAsync(to, subject, html));
     }
 
     static void AddUsage(Result r, AiUsage u)

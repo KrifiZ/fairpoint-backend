@@ -24,7 +24,8 @@ public record ArgumentDetails(
     Guid Id, string? Title, string Source, string Status, string Language, string SpeakerAName, string SpeakerBName,
     int? MessageCount, int? DurationSec, bool EmailWhenDone, bool PostAfterVerdict, string? Error,
     DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, DateTimeOffset? MediaDeletedAt,
-    JsonDocument? Script, JsonDocument? Summary, JsonDocument? Verdict, bool SafetyFlag);
+    JsonDocument? Script, JsonDocument? Summary, JsonDocument? Verdict, bool SafetyFlag,
+    bool CanRetry, int? ExpectedSec); // ExpectedSec: how long the last finished arguments of this source took, while it is still working
 
 public static class ArgumentEndpoints
 {
@@ -124,12 +125,44 @@ public static class ArgumentEndpoints
         g.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
         {
             var userId = p.UserId();
-            return await db.Arguments.Where(a => a.Id == id && a.OwnerId == userId)
+            if (await db.Arguments.Where(a => a.Id == id && a.OwnerId == userId)
                 .Select(a => new ArgumentDetails(a.Id, a.Title, a.Source.ToString(), a.Status.ToString(), a.Language, a.SpeakerAName, a.SpeakerBName,
                     a.MessageCount, a.DurationSec, a.EmailWhenDone, a.PostAfterVerdict, a.Error, a.CreatedAt, a.DoneAt, a.MediaDeletedAt,
-                    a.Result!.Script, a.Result.Summary, a.Result.Verdict, a.Result != null && a.Result.SafetyFlag))
-                .SingleOrDefaultAsync(ct) is { } details ? Results.Ok(details) : Results.NotFound();
+                    a.Result!.Script, a.Result.Summary, a.Result.Verdict, a.Result != null && a.Result.SafetyFlag,
+                    a.Status == ArgumentStatus.Failed && a.Transcript != null, null))
+                .SingleOrDefaultAsync(ct) is not { } details) return Results.NotFound();
+            if (details.Status is nameof(ArgumentStatus.Done) or nameof(ArgumentStatus.Failed) or nameof(ArgumentStatus.Flagged)) return Results.Ok(details);
+
+            // ponytail: average of the last 20 finished, from the database; per-step averages from metrics if one total is too rough.
+            var source = Enum.Parse<ArgumentSource>(details.Source);
+            var took = await db.Arguments.IgnoreQueryFilters()
+                .Where(a => a.Source == source && a.Status == ArgumentStatus.Done && a.DoneAt != null)
+                .OrderByDescending(a => a.DoneAt).Take(20)
+                .Select(a => new { a.CreatedAt, DoneAt = a.DoneAt!.Value }).ToListAsync(ct);
+            return Results.Ok(details with { ExpectedSec = took.Count == 0 ? null : (int)took.Average(t => (t.DoneAt - t.CreatedAt).TotalSeconds) });
         }).Produces<ArgumentDetails>();
+
+        // Only a failed argument whose transcript survived: audio is deleted on failure, so a failed transcription needs a new upload.
+        // The script is kept if it was written, so a retry pays only for what failed.
+        g.MapPost("/{id:guid}/retry", async (Guid id, ClaimsPrincipal p, AppDbContext db, IBackgroundJobClient jobs, CancellationToken ct) =>
+        {
+            var userId = p.UserId();
+            var mine = db.Arguments.Where(a => a.Id == id && a.OwnerId == userId);
+            // The status check is in the update, so two clicks can't queue two paid runs.
+            var queued = await mine.Where(a => a.Status == ArgumentStatus.Failed && a.Transcript != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, ArgumentStatus.Queued).SetProperty(a => a.Error, (string?)null), ct);
+            if (queued == 1)
+            {
+                jobs.Enqueue<ProcessingJobs>(j => j.AnalyseAsync(id, CancellationToken.None));
+                return Results.Accepted($"/api/arguments/{id}");
+            }
+            return await mine.Select(a => new { a.Status }).SingleOrDefaultAsync(ct) switch
+            {
+                null => Results.NotFound(),
+                { Status: ArgumentStatus.Failed } => Problem(409, "The recording was deleted after the failure. Upload it again as a new argument."),
+                _ => Problem(409, "Only an argument that failed can be tried again."),
+            };
+        }).RequireAuthorization(AuthEndpoints.VerifiedPolicy);
 
         // The court keeps its own anonymised copy, so a rename never reaches a public case.
         g.MapPut("/{id:guid}/speakers", async (Guid id, SpeakersRequest req, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
