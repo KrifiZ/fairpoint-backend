@@ -1,0 +1,5 @@
+**/bin
+**/obj
+.media
+tests
+.git
