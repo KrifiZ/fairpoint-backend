@@ -109,8 +109,9 @@ public class CourtTests(ApiFactory api)
         Assert.Equal((HttpStatusCode)422, named.StatusCode);
         Assert.Contains("Leo", await named.Content.ReadAsStringAsync());
 
-        await PostAsync(owner, id);
+        var no = await PostAsync(owner, id);
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync("/api/court/cases", Post(id))).StatusCode);
+        Assert.Equal(no, (await owner.GetFromJsonAsync<FairPoint.Api.Features.Arguments.ArgumentDetails>($"/api/arguments/{id}", Json))!.CourtCaseNo);
     }
 
     [Fact]

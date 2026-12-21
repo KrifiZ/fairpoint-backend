@@ -25,7 +25,7 @@ public record ArgumentDetails(
     int? MessageCount, int? DurationSec, bool EmailWhenDone, bool PostAfterVerdict, string? Error,
     DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, DateTimeOffset? MediaDeletedAt,
     JsonDocument? Script, JsonDocument? Summary, JsonDocument? Verdict, bool SafetyFlag,
-    bool CanRetry, int? ExpectedSec); // ExpectedSec: how long the last finished arguments of this source took, while it is still working
+    bool CanRetry, int? ExpectedSec, int? CourtCaseNo); // ExpectedSec: how long the last finished arguments of this source took, while it is still working
 
 public static class ArgumentEndpoints
 {
@@ -129,7 +129,8 @@ public static class ArgumentEndpoints
                 .Select(a => new ArgumentDetails(a.Id, a.Title, a.Source.ToString(), a.Status.ToString(), a.Language, a.SpeakerAName, a.SpeakerBName,
                     a.MessageCount, a.DurationSec, a.EmailWhenDone, a.PostAfterVerdict, a.Error, a.CreatedAt, a.DoneAt, a.MediaDeletedAt,
                     a.Result!.Script, a.Result.Summary, a.Result.Verdict, a.Result != null && a.Result.SafetyFlag,
-                    a.Status == ArgumentStatus.Failed && a.Transcript != null, null))
+                    a.Status == ArgumentStatus.Failed && a.Transcript != null, null,
+                    db.CourtCases.Where(c => c.ArgumentId == a.Id && c.Status != CaseStatus.Removed).Select(c => (int?)c.CaseNo).FirstOrDefault()))
                 .SingleOrDefaultAsync(ct) is not { } details) return Results.NotFound();
             if (details.Status is nameof(ArgumentStatus.Done) or nameof(ArgumentStatus.Failed) or nameof(ArgumentStatus.Flagged)) return Results.Ok(details);
 
