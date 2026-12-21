@@ -103,7 +103,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 });
 
 // Queue: Hangfire on PostgreSQL, running inside the API process for now.
-builder.Services.AddHangfire(c => c.UsePostgreSqlStorage(o => o.UseNpgsqlConnection(connectionString)));
+builder.Services.AddHangfire(c => c.UsePostgreSqlStorage(o => o.UseNpgsqlConnection(connectionString)).UseFilter(new QueueWaitFilter()));
 builder.Services.AddHangfireServer(o => o.Queues = ["default"]);
 // Speech-to-text handles 1 job at a time: its own queue with a single worker.
 builder.Services.AddHangfireServer(o => { o.ServerName = "stt"; o.Queues = ["stt"]; o.WorkerCount = 1; });

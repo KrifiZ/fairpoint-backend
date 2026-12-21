@@ -50,12 +50,38 @@ services:
     image: prom/prometheus:v3.5.0
     volumes: [./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro, promdata:/prometheus]
 
+  # Database size, connections and locks.
+  postgres-exporter:
+    restart: unless-stopped
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/fairpoint?sslmode=disable
+      DATA_SOURCE_USER: postgres
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+    depends_on: [postgres]
+
+  # CPU, memory and disk of the machine itself, read through the host's / mounted read-only.
+  node-exporter:
+    restart: unless-stopped
+    image: prom/node-exporter:v1.13.1
+    command: [--path.rootfs=/host]
+    pid: host
+    volumes: ["/:/host:ro"]
+
   grafana:
     restart: unless-stopped
     image: grafana/grafana:12.1.0
     ports: ["127.0.0.1:3000:3000"]
     environment:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/api.json
+      # Alerts go by email once SMTP is set in .env (any provider: Gmail with an app password works).
+      # Grafana refuses to start with an empty address, so a placeholder stands in until it is set.
+      ALERT_EMAIL: ${ALERT_EMAIL:-alerts@localhost}
+      GF_SMTP_ENABLED: ${SMTP_HOST:+true}
+      GF_SMTP_HOST: ${SMTP_HOST:-}
+      GF_SMTP_USER: ${SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${SMTP_FROM:-}
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro

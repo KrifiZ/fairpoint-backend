@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using FairPoint.Api.Domain;
 using FairPoint.Api.Features.Processing;
 
 namespace FairPoint.Api.Common;
@@ -30,6 +31,26 @@ public static class AppMetrics
         AiTokens.Add(usage.Output, s, m, new("direction", "out"));
         AiDuration.Record(took.TotalSeconds, s, new("stop_reason", stopReason ?? "none"));
     }
+
+    // How long a job sat in the Hangfire queue before a worker took it, by job (method name).
+    public static readonly Histogram<double> QueueWait = Meter.CreateHistogram<double>("fairpoint.queue.wait", "s",
+        "Time from enqueue to start.", advice: new() { HistogramBucketBoundaries = [1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600] });
+
+    // Every argument ends once: done, flagged or failed. The failure rate alert divides these.
+    static readonly Counter<long> ArgumentsFinished =
+        Meter.CreateCounter<long>("fairpoint.arguments.finished", description: "Arguments that finished processing, by source and outcome.");
+    static readonly Histogram<double> ArgumentCost = Meter.CreateHistogram<double>("fairpoint.argument.cost", "USD",
+        "Claude spend for one argument, retries included.", advice: new() { HistogramBucketBoundaries = [0.005, 0.01, 0.02, 0.04, 0.06, 0.1, 0.2, 0.5] });
+
+    public static void RecordFinished(ArgumentSource source, string outcome, decimal? costUsd = null)
+    {
+        KeyValuePair<string, object?> s = new("source", source.ToString());
+        ArgumentsFinished.Add(1, s, new("outcome", outcome));
+        if (costUsd is { } cost) ArgumentCost.Record((double)cost, s);
+    }
+
+    public static readonly Counter<long> SignUps =
+        Meter.CreateCounter<long>("fairpoint.signups", description: "New accounts, by method (password or google).");
 
     public static readonly Counter<long> QuotaRejections =
         Meter.CreateCounter<long>("fairpoint.quota.rejections", description: "Arguments refused because the monthly quota was used up.");

@@ -1,0 +1,106 @@
+# Alerts from the design. They show in Grafana under Alerting, and go by email once SMTP_* and ALERT_EMAIL are set
+# in the server's .env. Grafana fills ${ALERT_EMAIL} from its environment; it does not do that inside queries.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: email
+    receivers:
+      - uid: fairpoint-email
+        type: email
+        settings:
+          addresses: ${ALERT_EMAIL}
+
+policies:
+  - orgId: 1
+    receiver: email
+    group_by: [alertname]
+    repeat_interval: 4h
+
+groups:
+  - orgId: 1
+    name: fairpoint
+    folder: FairPoint
+    interval: 1m
+    rules:
+      - uid: queue-wait
+        title: Jobs waited over 10 minutes in the queue
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'histogram_quantile(0.95, sum by (le) (rate(fairpoint_queue_wait_seconds_bucket[15m])))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [600] } }] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: '95% of jobs started within {{ humanizeDuration $values.A.Value }} of being queued. Speech to text has one worker: check the stt queue in Hangfire.'
+      - uid: failure-rate
+        title: Over 5% of arguments failed in the last hour
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'sum(increase(fairpoint_arguments_finished_total{outcome="failed"}[1h])) / sum(increase(fairpoint_arguments_finished_total[1h]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.05] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: '{{ humanizePercentage $values.A.Value }} of arguments failed. The API log has the reason for each one.'
+      - uid: disk-full
+        title: A disk is over 80% full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'max((1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"}) unless on(mountpoint) node_filesystem_readonly == 1)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.8] } }] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 'The server disk is {{ humanizePercentage $values.A.Value }} full. Uploads stop working when it fills.'
+      # The daily limit in USD is the threshold below (Grafana does not fill environment variables into queries).
+      - uid: ai-spend
+        title: AI spend over 2 USD a day
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'sum(increase(fairpoint_ai_cost_USD_total[24h]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [2] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 'Claude cost about {{ printf "%.2f" $values.A.Value }} USD in the last 24 hours.'
+      - uid: site-down
+        title: The API is down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'min(up{job="api"}) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: 'Prometheus cannot reach the API. Check `docker compose ps` on the server.'

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using FairPoint.Api.Common;
 using static FairPoint.Api.Common.EndpointHelpers;
 
 namespace FairPoint.Api.Features.Auth;
@@ -55,6 +56,7 @@ public static class AuthEndpoints
             };
             var result = await users.CreateAsync(user, req.Password ?? "");
             if (!result.Succeeded) return IdentityProblem(result);
+            AppMetrics.SignUps.Add(1, new KeyValuePair<string, object?>("method", "password"));
 
             await SendCodeAsync(user, db, jobs, dp, cfg);
             await signIn.SignInAsync(user, isPersistent: true);
@@ -183,6 +185,7 @@ public static class AuthEndpoints
                     };
                     MarkVerified(user, now);
                     if (!(await users.CreateAsync(user)).Succeeded) return Results.Redirect(ExternalFailed);
+                    AppMetrics.SignUps.Add(1, new KeyValuePair<string, object?>("method", "google"));
                 }
                 else if (user.EmailVerifiedAt is null)
                 {
