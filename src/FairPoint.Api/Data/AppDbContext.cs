@@ -31,6 +31,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.Status).HasConversion<string>();
             e.Property(x => x.Source).HasConversion<string>();
             e.HasOne<User>().WithMany().HasForeignKey(x => x.OwnerId);
+            // Deleted arguments are invisible everywhere except the quota count, which asks for them on purpose.
+            e.HasQueryFilter(x => x.DeletedAt == null);
         });
         b.Entity<RecordingChunk>().HasKey(x => new { x.ArgumentId, x.Seq });
         b.Entity<Transcript>().HasKey(x => x.ArgumentId);

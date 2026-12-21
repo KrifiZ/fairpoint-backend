@@ -25,6 +25,9 @@ public class Argument
     public string? Error { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? DoneAt { get; set; }
+    // Set when the user deletes it. Everything they wrote or said is gone; the empty row only keeps
+    // counting towards the monthly quota, so deleting can't buy more free analyses.
+    public DateTimeOffset? DeletedAt { get; set; }
 
     public Transcript? Transcript { get; set; }
     public Result? Result { get; set; }

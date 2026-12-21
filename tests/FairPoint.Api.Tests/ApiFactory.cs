@@ -20,12 +20,14 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18").Build();
 
     public FakeClaude Claude { get; } = new();
+    public string MediaPath { get; } = Path.Combine(Path.GetTempPath(), $"fairpoint-tests-{Guid.NewGuid():N}");
 
     public Task InitializeAsync() => _postgres.StartAsync();
 
     async Task IAsyncLifetime.DisposeAsync()
     {
         await base.DisposeAsync();
+        if (Directory.Exists(MediaPath)) Directory.Delete(MediaPath, recursive: true);
         await _postgres.DisposeAsync();
     }
 
@@ -34,12 +36,16 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         builder.UseSetting("Email:ConnectionString", ""); // a developer's user secrets must not make tests send mail
         builder.ConfigureTestServices(s => s.AddSingleton(Claude.Client())); // nor spend money on Claude
+        builder.UseSetting("Storage:MediaPath", MediaPath);
     }
 
     // Registers through the API; https because the session cookie is Secure.
     public async Task<(HttpClient Client, string Email)> SignUpAsync(bool verified = true)
     {
         var client = CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        // Each test user comes from its own address, so the per-IP sign-up limit (10 a minute) doesn't trip
+        // when all tests share one API. In production nginx overwrites this header.
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", $"10.{Random.Shared.Next(256)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}");
         var email = $"{Guid.NewGuid():N}@example.com";
         var res = await client.PostAsJsonAsync("/api/auth/register",
             new { displayName = "Test", email, password = "long enough password", ageConfirmed = true, termsAccepted = true });

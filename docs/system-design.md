@@ -169,7 +169,7 @@ The API is REST under `/api`, plus two SignalR hubs so the browser never polls. 
 | GET | /api/arguments/{id} | Status, script, summary and verdict |
 | PUT | /api/arguments/{id}/speakers | Rename people |
 | GET | /api/arguments/{id}/script.pdf, script.txt | Script download (Pro) |
-| DELETE | /api/arguments/{id} | Delete the argument and everything derived from it, including its court case |
+| DELETE | /api/arguments/{id} | Delete the argument and everything derived from it, including its court case. An empty row with only dates stays, so deleting doesn't give back the monthly quota |
 | POST | /api/court/cases | Post a verdict to the court: argument, name, topic, days, partner consent |
 | GET | /api/court/cases | Docket. sort = trending, newest, close or unvoted; topic; cursor paging ("Load more") |
 | GET | /api/court/cases/{no} | One case: anonymised script and summary, vote count. No split unless the caller has voted |

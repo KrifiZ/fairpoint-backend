@@ -16,10 +16,20 @@ namespace FairPoint.Api.Features.Arguments;
 public record CreateArgumentRequest(ArgumentSource? Source, string? Title, string? Language, bool Consent, bool EmailWhenDone, bool PostAfterVerdict,
     List<ChatMessage>? Messages = null); // text arguments only: the list from /parse-chat, with a sender on every message
 public record ArgumentCreated(Guid Id, string Status);
+public record SpeakersRequest(string? SpeakerAName, string? SpeakerBName);
+
+// Script, summary and verdict are the JSON stored in results. Verdict is null until scored and for flagged
+// arguments, which show support resources instead. Tokens and cost stay internal.
+public record ArgumentDetails(
+    Guid Id, string? Title, string Source, string Status, string Language, string SpeakerAName, string SpeakerBName,
+    int? MessageCount, int? DurationSec, bool EmailWhenDone, bool PostAfterVerdict, string? Error,
+    DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, DateTimeOffset? MediaDeletedAt,
+    JsonDocument? Script, JsonDocument? Summary, JsonDocument? Verdict, bool SafetyFlag);
 
 public static class ArgumentEndpoints
 {
     const int MaxTitleLength = 100;
+    const int MaxNameLength = 100;
     static readonly string[] Languages = ["auto", "en", "pl", "de", "es"];
 
     public static void MapArgumentEndpoints(this IEndpointRouteBuilder app)
@@ -109,10 +119,53 @@ public static class ArgumentEndpoints
                 .ToListAsync();
         });
 
-        g.MapGet("/{id:guid}", Todo);                               // status, script, summary, verdict
-        g.MapPut("/{id:guid}/speakers", Todo);                      // rename people
+        // Owner only. Someone else's argument answers 404, the same as one that doesn't exist.
+        g.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
+        {
+            var userId = p.UserId();
+            return await db.Arguments.Where(a => a.Id == id && a.OwnerId == userId)
+                .Select(a => new ArgumentDetails(a.Id, a.Title, a.Source.ToString(), a.Status.ToString(), a.Language, a.SpeakerAName, a.SpeakerBName,
+                    a.MessageCount, a.DurationSec, a.EmailWhenDone, a.PostAfterVerdict, a.Error, a.CreatedAt, a.DoneAt, a.MediaDeletedAt,
+                    a.Result!.Script, a.Result.Summary, a.Result.Verdict, a.Result != null && a.Result.SafetyFlag))
+                .SingleOrDefaultAsync(ct) is { } details ? Results.Ok(details) : Results.NotFound();
+        }).Produces<ArgumentDetails>();
+
+        // The court keeps its own anonymised copy, so a rename never reaches a public case.
+        g.MapPut("/{id:guid}/speakers", async (Guid id, SpeakersRequest req, ClaimsPrincipal p, AppDbContext db, CancellationToken ct) =>
+        {
+            var (a, b) = (req.SpeakerAName?.Trim() ?? "", req.SpeakerBName?.Trim() ?? "");
+            if (a.Length is 0 or > MaxNameLength || b.Length is 0 or > MaxNameLength)
+                return Problem(400, $"Give each person a name, up to {MaxNameLength} characters.");
+            var userId = p.UserId();
+            var updated = await db.Arguments.Where(x => x.Id == id && x.OwnerId == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.SpeakerAName, a).SetProperty(x => x.SpeakerBName, b), ct);
+            return updated == 0 ? Results.NotFound() : Results.NoContent();
+        });
+
         g.MapGet("/{id:guid}/script.pdf", Todo);                    // Pro
         g.MapGet("/{id:guid}/script.txt", Todo);                    // Pro
-        g.MapDelete("/{id:guid}", Todo);                            // also deletes its court case
+        // Removes everything the couple said or got back, including the court case and its votes, at once.
+        g.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDbContext db, MediaService media, CancellationToken ct) =>
+        {
+            var userId = p.UserId();
+            if (!await db.Arguments.AnyAsync(a => a.Id == id && a.OwnerId == userId, ct)) return Results.NotFound();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var cases = db.CourtCases.Where(c => c.ArgumentId == id).Select(c => c.Id);
+            await db.Votes.Where(v => cases.Contains(v.CaseId)).ExecuteDeleteAsync(ct);
+            await db.Reports.Where(r => cases.Contains(r.CaseId)).ExecuteDeleteAsync(ct);
+            await db.CourtCases.Where(c => c.ArgumentId == id).ExecuteDeleteAsync(ct);
+            await db.Results.Where(r => r.ArgumentId == id).ExecuteDeleteAsync(ct);
+            await db.Transcripts.Where(t => t.ArgumentId == id).ExecuteDeleteAsync(ct);
+            await db.RecordingChunks.Where(c => c.ArgumentId == id).ExecuteDeleteAsync(ct);
+            await db.Arguments.Where(a => a.Id == id).ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.DeletedAt, DateTimeOffset.UtcNow)
+                .SetProperty(a => a.Title, (string?)null).SetProperty(a => a.Error, (string?)null)
+                .SetProperty(a => a.SpeakerAName, "").SetProperty(a => a.SpeakerBName, ""), ct);
+            await tx.CommitAsync(ct);
+
+            media.DeleteAll(id);
+            return Results.NoContent();
+        });
     }
 }

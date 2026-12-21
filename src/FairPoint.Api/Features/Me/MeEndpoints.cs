@@ -38,7 +38,7 @@ public static class MeEndpoints
     {
         var now = DateTimeOffset.UtcNow;
         var monthStart = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
-        var used = await db.Arguments.CountAsync(a => a.OwnerId == userId && a.CreatedAt >= monthStart, ct);
+        var used = await db.Arguments.IgnoreQueryFilters().CountAsync(a => a.OwnerId == userId && a.CreatedAt >= monthStart, ct);
         var plan = await db.Users.Where(u => u.Id == userId).Select(u => u.Plan).FirstAsync(ct);
         // ponytail: Pro limit is still [PRO LIMIT] in the design -> null (unlimited) until decided.
         return new UsageResponse(used, plan == Plan.Free ? FreeArgumentsPerMonth : null, plan.ToString());
