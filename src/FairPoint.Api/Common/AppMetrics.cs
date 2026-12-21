@@ -52,6 +52,19 @@ public static class AppMetrics
     public static readonly Counter<long> SignUps =
         Meter.CreateCounter<long>("fairpoint.signups", description: "New accounts, by method (password or google).");
 
+    // Speech-to-text on our own CPU, by step ("transcribe", "diarize"). The real-time factor decides how many
+    // recordings one server keeps up with: above 1, an hour of audio takes more than an hour.
+    static readonly Histogram<double> SttDuration = Meter.CreateHistogram<double>("fairpoint.stt.duration", "s", "How long one speech-to-text step took.");
+    static readonly Histogram<double> SttRealtime = Meter.CreateHistogram<double>("fairpoint.stt.realtime_factor",
+        description: "Processing time divided by audio length.", advice: new() { HistogramBucketBoundaries = [0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3] });
+
+    public static void RecordStt(string step, TimeSpan took, double audioSeconds)
+    {
+        KeyValuePair<string, object?> s = new("step", step);
+        SttDuration.Record(took.TotalSeconds, s);
+        if (audioSeconds > 0) SttRealtime.Record(took.TotalSeconds / audioSeconds, s);
+    }
+
     public static readonly Counter<long> QuotaRejections =
         Meter.CreateCounter<long>("fairpoint.quota.rejections", description: "Arguments refused because the monthly quota was used up.");
 }

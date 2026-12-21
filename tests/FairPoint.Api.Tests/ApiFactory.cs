@@ -1,3 +1,4 @@
+using FairPoint.Api.Features.Processing;
 using System.Net.Http.Json;
 using Anthropic;
 using FairPoint.Api.Data;
@@ -20,6 +21,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18").Build();
 
     public FakeClaude Claude { get; } = new();
+    public FakeStt Stt { get; } = new();
     public string MediaPath { get; } = Path.Combine(Path.GetTempPath(), $"fairpoint-tests-{Guid.NewGuid():N}");
 
     public Task InitializeAsync() => _postgres.StartAsync();
@@ -35,7 +37,11 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         builder.UseSetting("Email:ConnectionString", ""); // a developer's user secrets must not make tests send mail
-        builder.ConfigureTestServices(s => s.AddSingleton(Claude.Client())); // nor spend money on Claude
+        builder.ConfigureTestServices(s =>
+        {
+            s.AddSingleton(Claude.Client()); // nor spend money on Claude
+            s.AddHttpClient<SpeechToTextClient>().ConfigurePrimaryHttpMessageHandler(() => Stt).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+        });
         builder.UseSetting("Storage:MediaPath", MediaPath);
     }
 

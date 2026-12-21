@@ -124,7 +124,8 @@ builder.Services.AddSingleton(new AnthropicClient { ApiKey = cfg["Anthropic:ApiK
 builder.Services.AddHttpClient<SpeechToTextClient>(c =>
 {
     c.BaseAddress = new Uri(cfg["Stt:BaseUrl"]!);
-    c.Timeout = TimeSpan.FromMinutes(30);
+    // An hour of audio takes about 25 minutes on the Pi with the base model (docs/benchmarks.md); real audio can be slower.
+    c.Timeout = TimeSpan.FromMinutes(90);
 });
 builder.Services.AddSingleton<MediaService>();
 builder.Services.AddScoped<AnalysisService>();

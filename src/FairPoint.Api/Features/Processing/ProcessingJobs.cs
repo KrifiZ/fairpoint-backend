@@ -2,6 +2,7 @@ using FairPoint.Api.Common;
 using FairPoint.Api.Data;
 using System.Text.Json;
 using FairPoint.Api.Domain;
+using FairPoint.Api.Features.Arguments;
 using FairPoint.Api.Features.Notifications;
 using FairPoint.Api.Hubs;
 using Hangfire;
@@ -25,16 +26,56 @@ public class ProcessingJobs(
 {
     const int Steps = 6;
 
-    // Upload path, steps 3-5. Queue "stt" runs with 1 worker: a busy server means waiting, not crashing.
-    [Queue("stt"), AutomaticRetry(Attempts = 1)]
+    // Upload path, steps 2-3. Queue "stt" runs with 1 worker: a busy server means waiting, not crashing.
+    // Failures end in Failed like the analysis; the audio is gone by then, so the user uploads again.
+    [Queue("stt"), AutomaticRetry(Attempts = 0)]
     public async Task TranscribeUploadAsync(Guid argumentId, string sourcePath, CancellationToken ct)
     {
-        var arg = await db.Arguments.FindAsync([argumentId], ct) ?? throw new InvalidOperationException("argument gone");
+        var arg = await db.Arguments.SingleOrDefaultAsync(a => a.Id == argumentId, ct);
+        if (arg is null) return; // deleted while it waited in the queue
+        try { await TranscribeAsync(arg, sourcePath, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogError(e, "Transcription failed for argument {ArgumentId}", argumentId);
+            await FailAsync(arg, e is AudioException ? e.Message : "Something went wrong on our side. Upload the recording again.", ct);
+        }
+    }
+
+    async Task TranscribeAsync(Argument arg, string sourcePath, CancellationToken ct)
+    {
         await SetStatus(arg, ArgumentStatus.Transcribing, step: 2, ct);
-        var wav = await media.ExtractAudioAsync(argumentId, sourcePath, ct);
-        // TODO: transcribe + diarize, merge words with speakers by timestamp, save Transcript.
-        _ = (wav, stt);
-        jobs.Enqueue<ProcessingJobs>(j => j.AnalyseAsync(argumentId, CancellationToken.None));
+        var wav = await media.ExtractAudioAsync(arg.Id, sourcePath, ct);
+        var maxMinutes = config.GetValue("Upload:MaxMinutes", 60);
+        var seconds = MediaService.WavSeconds(wav);
+        if (seconds > maxMinutes * 60) throw new AudioException($"Recordings can be up to {maxMinutes} minutes long.");
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var heard = await Twice(() => stt.TranscribeAsync(wav, arg.Language, ct), ct);
+        AppMetrics.RecordStt("transcribe", watch.Elapsed, seconds);
+        if (heard.Words.Count == 0) throw new AudioException("We couldn't hear anyone speaking in the recording.");
+
+        await SetStatus(arg, ArgumentStatus.Labelling, step: 3, ct);
+        watch.Restart();
+        var turns = await Twice(() => stt.DiarizeAsync(wav, ct), ct);
+        AppMetrics.RecordStt("diarize", watch.Elapsed, seconds);
+        var segments = SpeakerMerge.Merge(heard.Words, turns);
+        if (segments.All(s => s.Speaker == "A")) throw new AudioException("We could only make out one voice. FairPoint needs both of you in the recording.");
+
+        // Only the transcript is kept; the audio goes as soon as it is written.
+        arg.Transcript = new Transcript { Segments = JsonSerializer.SerializeToDocument(segments, JsonSerializerOptions.Web) };
+        arg.DurationSec = (int)Math.Round(heard.Duration);
+        if (arg.Language == "auto" && ArgumentEndpoints.Languages.Contains(heard.Language)) arg.Language = heard.Language;
+        media.DeleteAll(arg.Id);
+        arg.MediaDeletedAt = DateTimeOffset.UtcNow;
+        await SetStatus(arg, ArgumentStatus.Queued, step: 3, ct);
+        jobs.Enqueue<ProcessingJobs>(j => j.AnalyseAsync(arg.Id, CancellationToken.None));
+    }
+
+    // The local service is free, so one more try costs nothing. #11 adds the paid fallback after the second failure.
+    static async Task<T> Twice<T>(Func<Task<T>> call, CancellationToken ct)
+    {
+        try { return await call(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { return await call(); }
     }
 
     // Live recording: each 30-second chunk is transcribed as it arrives.
@@ -149,8 +190,21 @@ public class ProcessingJobs(
         r.CostUsd += u.CostUsd;
     }
 
-    // Recurring: audio must not outlive processing, including on failure.
-    public void CleanupStaleMedia() => media.DeleteOlderThan(TimeSpan.FromHours(24));
+    // A reason the user can act on, shown as is.
+    public class AudioException(string message) : Exception(message);
+
+    // Recurring: audio must not outlive processing, including on failure. An upload abandoned half way
+    // goes with it, and its argument stops showing "Uploading" for ever.
+    public async Task CleanupStaleMedia()
+    {
+        var day = TimeSpan.FromHours(24);
+        media.DeleteOlderThan(day);
+        var cutoff = DateTimeOffset.UtcNow - day;
+        await db.Arguments.Where(a => a.Status == ArgumentStatus.Uploading && a.CreatedAt < cutoff).ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.Status, ArgumentStatus.Failed)
+            .SetProperty(a => a.Error, "The upload didn't finish. Upload the recording again as a new argument.")
+            .SetProperty(a => a.MediaDeletedAt, DateTimeOffset.UtcNow));
+    }
 
     async Task SetStatus(Argument arg, ArgumentStatus status, int step, CancellationToken ct)
     {

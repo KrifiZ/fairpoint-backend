@@ -31,7 +31,7 @@ public static class ArgumentEndpoints
 {
     const int MaxTitleLength = 100;
     const int MaxNameLength = 100;
-    static readonly string[] Languages = ["auto", "en", "pl", "de", "es"];
+    public static readonly string[] Languages = ["auto", "en", "pl", "de", "es"];
 
     public static void MapArgumentEndpoints(this IEndpointRouteBuilder app)
     {
@@ -107,7 +107,7 @@ public static class ArgumentEndpoints
             AppMetrics.ArgumentsCreated.Add(1, new("source", source.ToString()), new("plan", usage.Plan));
             return Results.Created($"/api/arguments/{arg.Id}", new ArgumentCreated(arg.Id, arg.Status.ToString()));
         }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).Produces<ArgumentCreated>(StatusCodes.Status201Created);
-        g.MapPut("/{id:guid}/upload", Todo).RequireRateLimiting("upload"); // resumable, in parts
+        g.MapUploadEndpoints();
         g.MapPost("/{id:guid}/chunks/{seq:int}", Todo);             // one 30-second live chunk
         g.MapPost("/{id:guid}/stop", Todo);                         // end live recording, start final pass
 
