@@ -53,6 +53,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.HasKey(x => new { x.CaseId, x.UserId });
             e.Property(x => x.Choice).HasConversion<string>();
+            e.HasIndex(x => x.UserId);                    // a voter's record and "not voted yet"
+            e.HasIndex(x => new { x.CaseId, x.CreatedAt }); // trending and the owner's hour-by-hour chart
         });
         b.Entity<Report>().HasKey(x => new { x.CaseId, x.UserId });
 

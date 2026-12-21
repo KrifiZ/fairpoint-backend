@@ -147,7 +147,7 @@ public class ProcessingJobs(
 
         var link = $"/arguments/{argumentId}";
         await notifications.NotifyAsync(arg.OwnerId, NotificationType.VerdictReady, "Your verdict is ready", Name(arg), link, ct);
-        if (arg.EmailWhenDone) await EmailAsync(arg.OwnerId, "Your verdict is ready",
+        if (arg.EmailWhenDone) await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, "Your verdict is ready",
             $"""<p>FairPoint has finished reading your argument.</p><p><a href="{config["App:BaseUrl"]}{link}">See the verdict</a></p>""", ct);
     }
 
@@ -167,20 +167,13 @@ public class ProcessingJobs(
         var link = $"/arguments/{arg.Id}";
         await notifications.NotifyAsync(arg.OwnerId, NotificationType.ProcessingFailed, "We couldn't finish your argument", reason, link, ct);
         // Always emailed (unless verdict emails are off): they may have closed the tab expecting a verdict.
-        await EmailAsync(arg.OwnerId, "We couldn't finish your argument",
+        await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, "We couldn't finish your argument",
             $"""<p>{reason}</p><p><a href="{config["App:BaseUrl"]}{link}">Try again</a></p>""", ct);
     }
 
     // Titles and names are the user's own words, never the transcript, so they can go in a notification.
     static string Name(Argument a) => a.Title ?? $"{a.SpeakerAName} vs {a.SpeakerBName}";
 
-    // Never put transcript or script text in an email.
-    async Task EmailAsync(Guid userId, string subject, string html, CancellationToken ct)
-    {
-        var wants = await db.NotificationSettings.Where(n => n.UserId == userId).Select(n => (bool?)n.VerdictReady).SingleOrDefaultAsync(ct) ?? true;
-        var to = await db.Users.Where(u => u.Id == userId).Select(u => u.Email).SingleAsync(ct);
-        if (wants && to is not null) jobs.Enqueue<EmailSender>(e => e.SendAsync(to, subject, html));
-    }
 
     static void AddUsage(Result r, AiUsage u)
     {

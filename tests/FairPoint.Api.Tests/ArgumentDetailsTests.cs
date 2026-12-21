@@ -69,7 +69,7 @@ public class ArgumentDetailsTests(ApiFactory api)
         await api.WithDbAsync(async db =>
         {
             var empty = JsonDocument.Parse("[]");
-            db.CourtCases.Add(new CourtCase { Id = caseId, ArgumentId = id, Name = "n", Topic = "t", ShareToken = Guid.NewGuid().ToString(), Script = empty, Summary = empty });
+            db.CourtCases.Add(new CourtCase { Id = caseId, ArgumentId = id, Name = "n", Topic = "t", ShareToken = Guid.NewGuid().ToString(), Script = empty, Summary = empty, Verdict = empty });
             db.Votes.Add(new Vote { CaseId = caseId, UserId = Guid.NewGuid(), Choice = Side.A });
             db.Reports.Add(new Report { CaseId = caseId, UserId = Guid.NewGuid(), Reason = "r" });
             return await db.SaveChangesAsync();

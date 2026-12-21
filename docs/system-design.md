@@ -211,7 +211,7 @@ A case is an anonymised copy of a finished verdict. Strangers vote on it before 
 
 1. From the verdict page, "Take it to the court" opens the form: case name (3 to 60 characters), topic (Food, Chores, Money, Family, Plans, Home or Other), and voting time (3, 7 or 14 days).
 2. The "my partner agreed to this going public" box is required and stored as `partner_consent_at`.
-3. The case name and the anonymised script go through an identifying-details check: an AI call flags names, places, workplaces and handles, and the user must edit before posting.
+3. One AI call makes the court copy: it rewrites the script, summary and the AI's key moments with Partner A and Partner B for the two names (inflected forms included), and a general phrase for other people, places, workplaces and handles. A plain match then replaces any exact real name left over. The same call checks the case name: if it holds an identifying detail, posting is refused with the details listed and the user edits the name. Score reasons are not copied, only the numbers. Measured on a Polish argument: no names or places left, about $0.01 per posting.
 4. The case gets the next case number (#0412) and opens. A Hangfire job is scheduled for `closes_at`. Flagged arguments (abuse signals) can never be posted.
 
 **Docket and voting**
@@ -236,7 +236,7 @@ The quota is checked when an argument is created, before any processing cost, an
 | Arguments a month | 3 | \[PRO LIMIT\] |
 | Upload length | \[FREE MAX\] | \[PRO MAX\] |
 | Script download | No | PDF and text |
-| Court cases at once | \[FREE CASES\] | Unlimited |
+| Court cases at once | 2 for now (`Court:FreeOpenCases`), \[FREE CASES\] still to decide | Unlimited |
 | Argument history and trends | No | Yes |
 
 - **Payments:** Stripe Checkout starts Pro, and the Stripe customer portal handles changing card, cancelling and receipts. Stripe also emails the receipt. Stripe is my assumption, since the design doesn't name a provider, and it works the same if FairPoint later moves to Azure.

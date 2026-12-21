@@ -22,12 +22,15 @@ public class CourtCase
     public int VotesA { get; set; }
     public int VotesB { get; set; }
     public decimal? FinalAPct { get; set; }
-    public string ShareToken { get; set; } = "";
+    // Set while the owner shares the page with their partner; null when sharing is off.
+    public string? ShareToken { get; set; }
     public bool DailySummary { get; set; }
 
     // Anonymised copy made once at posting, so later renames don't leak.
     public JsonDocument Script { get; set; } = null!;
     public JsonDocument Summary { get; set; } = null!;
+    // Scores, win rate and the AI's key moments, with the quotes anonymised the same way.
+    public JsonDocument Verdict { get; set; } = null!;
 }
 
 public class Vote

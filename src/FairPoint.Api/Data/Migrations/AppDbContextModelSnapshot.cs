@@ -18,7 +18,7 @@ namespace FairPoint.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -170,7 +170,6 @@ namespace FairPoint.Api.Data.Migrations
                         .HasColumnName("script");
 
                     b.Property<string>("ShareToken")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("share_token");
 
@@ -188,6 +187,11 @@ namespace FairPoint.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("topic");
+
+                    b.Property<JsonDocument>("Verdict")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("verdict");
 
                     b.Property<int>("VotesA")
                         .HasColumnType("integer")
@@ -639,6 +643,12 @@ namespace FairPoint.Api.Data.Migrations
 
                     b.HasKey("CaseId", "UserId")
                         .HasName("pk_votes");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_votes_user_id");
+
+                    b.HasIndex("CaseId", "CreatedAt")
+                        .HasDatabaseName("ix_votes_case_id_created_at");
 
                     b.ToTable("votes", (string)null);
                 });
