@@ -49,22 +49,35 @@ public class ProcessingJobs(
         var seconds = MediaService.WavSeconds(wav);
         if (seconds > maxMinutes * 60) throw new AudioException($"Recordings can be up to {maxMinutes} minutes long.");
 
+        var heard = await HearAsync(arg, wav, ct);
+        await LabelAndSaveAsync(arg, wav, heard.Words, heard.Language, seconds, ct);
+    }
+
+    async Task<SttTranscript> HearAsync(Argument arg, string wav, CancellationToken ct)
+    {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var heard = await Twice(() => stt.TranscribeAsync(wav, arg.Language, ct), ct);
-        AppMetrics.RecordStt("transcribe", watch.Elapsed, seconds);
-        if (heard.Words.Count == 0) throw new AudioException("We couldn't hear anyone speaking in the recording.");
+        AppMetrics.RecordStt("transcribe", watch.Elapsed, MediaService.WavSeconds(wav));
+        return heard;
+    }
+
+    // Shared by uploads and live recordings once the words are known: who said what over the whole audio,
+    // then the transcript is saved, the audio deleted and the analysis queued.
+    async Task LabelAndSaveAsync(Argument arg, string wav, List<SttWord> words, string language, double seconds, CancellationToken ct)
+    {
+        if (words.Count == 0) throw new AudioException("We couldn't hear anyone speaking in the recording.");
 
         await SetStatus(arg, ArgumentStatus.Labelling, step: 3, ct);
-        watch.Restart();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var turns = await Twice(() => stt.DiarizeAsync(wav, ct), ct);
         AppMetrics.RecordStt("diarize", watch.Elapsed, seconds);
-        var segments = SpeakerMerge.Merge(heard.Words, turns);
+        var segments = SpeakerMerge.Merge(words, turns);
         if (segments.All(s => s.Speaker == "A")) throw new AudioException("We could only make out one voice. FairPoint needs both of you in the recording.");
 
         // Only the transcript is kept; the audio goes as soon as it is written.
         arg.Transcript = new Transcript { Segments = JsonSerializer.SerializeToDocument(segments, JsonSerializerOptions.Web) };
-        arg.DurationSec = (int)Math.Round(heard.Duration);
-        if (arg.Language == "auto" && ArgumentEndpoints.Languages.Contains(heard.Language)) arg.Language = heard.Language;
+        arg.DurationSec = (int)Math.Round(seconds);
+        if (arg.Language == "auto" && ArgumentEndpoints.Languages.Contains(language)) arg.Language = language;
         media.DeleteAll(arg.Id);
         arg.MediaDeletedAt = DateTimeOffset.UtcNow;
         await SetStatus(arg, ArgumentStatus.Queued, step: 3, ct);
@@ -78,15 +91,87 @@ public class ProcessingJobs(
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { return await call(); }
     }
 
-    // Live recording: each 30-second chunk is transcribed as it arrives.
-    [Queue("stt")]
-    public Task TranscribeChunkAsync(Guid argumentId, int seq, CancellationToken ct) =>
-        throw new NotImplementedException();
+    public static string ChunkFile(int seq) => $"chunk-{seq:D4}.audio";
+    static string ChunkWav(int seq) => $"chunk-{seq:D4}.wav";
 
-    // On stop: join chunks, diarize once over the whole audio, match chunk text to speakers.
-    [Queue("stt")]
-    public Task FinishRecordingAsync(Guid argumentId, CancellationToken ct) =>
-        throw new NotImplementedException();
+    // Live recording: each chunk is transcribed as it arrives, so little is left to do after Stop. A failed chunk is
+    // only marked: the final pass tries it again. Its WAV stays until then, for the final pass to join.
+    [Queue("stt"), AutomaticRetry(Attempts = 0)]
+    public async Task TranscribeChunkAsync(Guid argumentId, int seq, CancellationToken ct)
+    {
+        var arg = await db.Arguments.SingleOrDefaultAsync(a => a.Id == argumentId, ct);
+        var chunk = await db.RecordingChunks.SingleOrDefaultAsync(c => c.ArgumentId == argumentId && c.Seq == seq, ct);
+        if (arg is null || chunk is null || chunk.Status == ChunkDone) return;
+        try
+        {
+            chunk.TextJson = JsonSerializer.SerializeToDocument(await HearChunkAsync(arg, seq, ct), JsonSerializerOptions.Web);
+            chunk.Status = ChunkDone;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning(e, "Chunk {Seq} of argument {ArgumentId} failed; the final pass tries it again", seq, argumentId);
+            chunk.Status = "failed";
+        }
+        await db.SaveChangesAsync(ct);
+        var done = await db.RecordingChunks.CountAsync(c => c.ArgumentId == argumentId && c.Status == ChunkDone, ct);
+        await progress.Clients.Group(ProgressHub.Group(argumentId)).SendAsync("ChunkProcessed", new { done }, ct);
+    }
+
+    const string ChunkDone = "done";
+
+    async Task<SttTranscript> HearChunkAsync(Argument arg, int seq, CancellationToken ct)
+    {
+        var wav = media.PathFor(arg.Id, ChunkWav(seq));
+        if (!File.Exists(wav)) await media.ExtractAudioAsync(arg.Id, media.PathFor(arg.Id, ChunkFile(seq)), ct, ChunkWav(seq));
+        return await HearAsync(arg, wav, ct);
+    }
+
+    // On Stop. It runs on the same one-worker queue as the chunks and was queued after the last of them, so every chunk
+    // has had its turn. Speakers are found once over the joined audio: per chunk, Speaker 1 and 2 could swap between chunks.
+    [Queue("stt"), AutomaticRetry(Attempts = 0)]
+    public async Task FinishRecordingAsync(Guid argumentId, CancellationToken ct)
+    {
+        var arg = await db.Arguments.SingleOrDefaultAsync(a => a.Id == argumentId, ct);
+        if (arg is null) return;
+        try { await FinishRecordingAsync(arg, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogError(e, "Finishing the recording failed for argument {ArgumentId}", argumentId);
+            await FailAsync(arg, e is AudioException ? e.Message : "Something went wrong on our side. Record the argument again.", ct);
+        }
+    }
+
+    async Task FinishRecordingAsync(Argument arg, CancellationToken ct)
+    {
+        await SetStatus(arg, ArgumentStatus.Transcribing, step: 2, ct);
+        var chunks = await db.RecordingChunks.Where(c => c.ArgumentId == arg.Id).OrderBy(c => c.Seq).ToListAsync(ct);
+        var (words, wavs, languages, offset) = (new List<SttWord>(), new List<string>(), new List<string>(), 0.0);
+        foreach (var c in chunks)
+        {
+            SttTranscript heard;
+            try { heard = c.Status == ChunkDone ? c.TextJson!.Deserialize<SttTranscript>(JsonSerializerOptions.Web)! : await HearChunkAsync(arg, c.Seq, ct); }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                // ponytail: an unreadable chunk (often the last one, cut off when the tab closed) is left out rather than
+                // failing the whole argument; its words are simply missing.
+                log.LogWarning(e, "Leaving out chunk {Seq} of argument {ArgumentId}", c.Seq, arg.Id);
+                continue;
+            }
+            // Each chunk's times start at 0, so they move by the length of everything before it.
+            var wav = media.PathFor(arg.Id, ChunkWav(c.Seq));
+            words.AddRange(heard.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset }));
+            wavs.Add(wav);
+            languages.Add(heard.Language);
+            offset += MediaService.WavSeconds(wav);
+        }
+        if (wavs.Count == 0) throw new AudioException("We couldn't read the recording. Record the argument again.");
+        var maxMinutes = config.GetValue("Upload:MaxMinutes", 60);
+        if (offset > maxMinutes * 60) throw new AudioException($"Recordings can be up to {maxMinutes} minutes long.");
+
+        var joined = await media.JoinAsync(arg.Id, wavs, ct);
+        var language = languages.GroupBy(l => l).MaxBy(g => g.Count())!.Key;
+        await LabelAndSaveAsync(arg, joined, words, language, offset, ct);
+    }
 
     // Step 6 for all three sources, then step 7 cleanup. No Hangfire retry: each try is a paid Claude call and the SDK
     // already retries twice, so a failure goes straight to Failed and the user decides with the retry button.

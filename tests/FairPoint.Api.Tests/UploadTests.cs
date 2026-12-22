@@ -50,7 +50,7 @@ public class SpeakerMergeTests
 public class UploadTests(ApiFactory api)
 {
     // Two seconds of silence as 16 kHz mono WAV: ffmpeg accepts it, and the fake STT decides what was said.
-    static byte[] Wav()
+    internal static byte[] Wav()
     {
         var data = new byte[2 * 16000 * 2];
         using var ms = new MemoryStream();
@@ -106,7 +106,7 @@ public class UploadTests(ApiFactory api)
         Assert.Equal(HttpStatusCode.NotFound, (await PutPart(owner, id, wav, half, wav.Length - 1)).StatusCode); // no longer uploading
 
         var done = await WaitForAsync(id, ArgumentStatus.Done, ArgumentStatus.Failed);
-        Assert.Equal((ArgumentStatus.Done, 4, "pl"), (done.Status, done.DurationSec, done.Language));
+        Assert.Equal((ArgumentStatus.Done, 2, "pl"), (done.Status, done.DurationSec, done.Language)); // measured from the 2-second WAV
         Assert.NotNull(done.MediaDeletedAt);
         Assert.False(Directory.Exists(Path.Combine(api.MediaPath, id.ToString("N"))));
         var segments = done.Transcript!.Segments.RootElement.EnumerateArray().Select(s => (s.GetProperty("speaker").GetString(), s.GetProperty("text").GetString())).ToList();
