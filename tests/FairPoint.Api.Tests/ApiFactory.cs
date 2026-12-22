@@ -22,6 +22,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public FakeClaude Claude { get; } = new();
     public FakeStt Stt { get; } = new();
+    public CapturedEmails Emails => (CapturedEmails)Services.GetRequiredService<FairPoint.Api.Features.Notifications.EmailSender>();
     public string MediaPath { get; } = Path.Combine(Path.GetTempPath(), $"fairpoint-tests-{Guid.NewGuid():N}");
 
     public Task InitializeAsync() => _postgres.StartAsync();
@@ -40,6 +41,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(s =>
         {
             s.AddSingleton(Claude.Client()); // nor spend money on Claude
+            s.AddSingleton<FairPoint.Api.Features.Notifications.EmailSender, CapturedEmails>(); // nor send email
             s.AddHttpClient<SpeechToTextClient>().ConfigurePrimaryHttpMessageHandler(() => Stt).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
         });
         builder.UseSetting("Storage:MediaPath", MediaPath);

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FairPoint.Api.Features.Auth;
 using FairPoint.Api.Features.Me;
+using FairPoint.Api.Features.Notifications;
 using FairPoint.Api.Features.Processing;
 using Hangfire;
 using static FairPoint.Api.Common.EndpointHelpers;
@@ -55,7 +56,8 @@ public static class ArgumentEndpoints
             }
         }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).RequireRateLimiting("upload").DisableAntiforgery().Produces<ParsedChat>();
 
-        g.MapPost("/", async (CreateArgumentRequest req, ClaimsPrincipal p, AppDbContext db, IBackgroundJobClient jobs, CancellationToken ct) =>
+        g.MapPost("/", async (CreateArgumentRequest req, ClaimsPrincipal p, AppDbContext db, IBackgroundJobClient jobs, NotificationService notifications,
+            CancellationToken ct) =>
         {
             if (req.Source is not { } source) return Problem(400, "Choose how to add the argument: record, upload or text.");
             if (!req.Consent) return Problem(400, "Confirm that you both agree to this.");
@@ -105,6 +107,13 @@ public static class ArgumentEndpoints
             if (messages is not null) jobs.Enqueue<ProcessingJobs>(j => j.AnalyseAsync(arg.Id, CancellationToken.None));
 
             AppMetrics.ArgumentsCreated.Add(1, new("source", source.ToString()), new("plan", usage.Plan));
+            // That was the last free one this month: say so now, not when the next one is refused. Always emailed.
+            if (usage.Limit is { } limit && usage.Used + 1 == limit)
+            {
+                await notifications.NotifyAsync(userId, NotificationType.Quota, "That was your last free argument this month",
+                    "They come back on the 1st.", "/pricing", ct);
+                await notifications.EmailAsync(userId, null, EmailTemplates.QuotaReached(limit, notifications.Url("/pricing")), ct);
+            }
             return Results.Created($"/api/arguments/{arg.Id}", new ArgumentCreated(arg.Id, arg.Status.ToString()));
         }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).Produces<ArgumentCreated>(StatusCodes.Status201Created);
         g.MapUploadEndpoints();

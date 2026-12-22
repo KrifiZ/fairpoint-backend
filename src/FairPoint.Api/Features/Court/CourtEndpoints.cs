@@ -206,8 +206,8 @@ public static class CourtEndpoints
             {
                 var link = $"/court/{c.CaseNo}/owner";
                 await notifications.NotifyAsync(c.OwnerId, NotificationType.CourtVotes, $"Your case reached {total:N0} votes", $"#{c.CaseNo:D4} {c.Name}", link, ct);
-                await notifications.EmailAsync(c.OwnerId, s => s.CourtVotes, $"Your court case reached {total:N0} votes",
-                    $"""<p>#{c.CaseNo:D4} has {total:N0} votes. Partner A has {split.APct}% so far.</p><p><a href="{cfg["App:BaseUrl"]}{link}">See your case</a></p>""", ct);
+                await notifications.EmailAsync(c.OwnerId, s => s.CourtVotes,
+                    EmailTemplates.CourtVotes(c.CaseNo, total, split.APct, notifications.Url(link), notifications.Url(NotificationService.SettingsPath)), ct);
             }
             return Results.Ok(split);
         }).RequireRateLimiting("vote").RequireAuthorization(AuthEndpoints.VerifiedPolicy).Produces<Split>();

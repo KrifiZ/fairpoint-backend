@@ -147,8 +147,8 @@ public class ProcessingJobs(
 
         var link = $"/arguments/{argumentId}";
         await notifications.NotifyAsync(arg.OwnerId, NotificationType.VerdictReady, "Your verdict is ready", Name(arg), link, ct);
-        if (arg.EmailWhenDone) await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, "Your verdict is ready",
-            $"""<p>FairPoint has finished reading your argument.</p><p><a href="{config["App:BaseUrl"]}{link}">See the verdict</a></p>""", ct);
+        if (arg.EmailWhenDone)
+            await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, EmailTemplates.VerdictReady(notifications.Url(link), notifications.Url(NotificationService.SettingsPath)), ct);
     }
 
     // Written with ExecuteUpdate, so whatever the failed step left half-done in the change tracker is not saved with it.
@@ -167,8 +167,7 @@ public class ProcessingJobs(
         var link = $"/arguments/{arg.Id}";
         await notifications.NotifyAsync(arg.OwnerId, NotificationType.ProcessingFailed, "We couldn't finish your argument", reason, link, ct);
         // Always emailed (unless verdict emails are off): they may have closed the tab expecting a verdict.
-        await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, "We couldn't finish your argument",
-            $"""<p>{reason}</p><p><a href="{config["App:BaseUrl"]}{link}">Try again</a></p>""", ct);
+        await notifications.EmailAsync(arg.OwnerId, s => s.VerdictReady, EmailTemplates.ProcessingFailed(reason, notifications.Url(link), notifications.Url(NotificationService.SettingsPath)), ct);
     }
 
     // Titles and names are the user's own words, never the transcript, so they can go in a notification.
