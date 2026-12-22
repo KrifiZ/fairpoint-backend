@@ -50,14 +50,28 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
+  # The server takes no inbound connections from the internet. A GitHub-hosted runner joins the tailnet for the length
+  # of this job, then deploys over Tailscale SSH as the "fairpoint" user. There is no stored key: GitHub vouches for the
+  # job with an OIDC token, and Tailscale trusts only this repo's "production" environment, which only main can use.
+  # A pull request from a fork gets no OIDC token and no environment, so it can never reach the server.
   deploy:
     needs: images
-    runs-on: [self-hosted, fairpoint]
+    runs-on: ubuntu-latest
+    environment: production
     concurrency: deploy
-    permissions: { contents: read, packages: read }
+    permissions: { contents: read, packages: read, id-token: write }
     steps:
       - uses: actions/checkout@v4
-      - name: Copy compose files to /opt/fairpoint
-        run: cp -r docker-compose.yml deploy /opt/fairpoint/
-      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - run: /opt/fairpoint/deploy/deploy.sh ${{ github.sha }}
+      - uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Deploy
+        env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}", SHA: "${{ github.sha }}" }
+        run: |
+          host=fairpoint@michalina
+          ssh="ssh -o StrictHostKeyChecking=accept-new $host"
+          tar czf - docker-compose.yml deploy | $ssh 'tar xzf - -C /opt/fairpoint'
+          echo "$TOKEN" | $ssh "docker login ghcr.io -u $ACTOR --password-stdin"
+          $ssh "/opt/fairpoint/deploy/deploy.sh $SHA"
