@@ -82,7 +82,8 @@ public static class UploadEndpoints
 
     static long Received(MediaService media, Guid id) => File.Exists(media.PathFor(id, PartName)) ? new FileInfo(media.PathFor(id, PartName)).Length : 0;
 
-    // WAV (RIFF....WAVE), MP3 (ID3 tag or an MPEG frame sync), and the ISO media family: MP4, M4A, MOV.
+    // WAV (RIFF....WAVE), MP3 (ID3 tag or an MPEG frame sync), the ISO media family (MP4, M4A, MOV), and what browsers
+    // record into: WebM (an EBML header) from Chrome and Firefox, Ogg, and MP4 from Safari.
     public static bool LooksLikeMedia(string path)
     {
         var h = new byte[12];
@@ -90,6 +91,7 @@ public static class UploadEndpoints
         string At(int i, int n) => Encoding.ASCII.GetString(h, i, n);
         return (At(0, 4) == "RIFF" && At(8, 4) == "WAVE")
             || At(0, 3) == "ID3" || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0)
-            || At(4, 4) is "ftyp" or "moov" or "mdat" or "wide" or "free";
+            || At(4, 4) is "ftyp" or "moov" or "mdat" or "wide" or "free"
+            || (h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3) || At(0, 4) == "OggS";
     }
 }

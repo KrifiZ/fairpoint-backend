@@ -26,7 +26,8 @@ public record ArgumentDetails(
     int? MessageCount, int? DurationSec, bool EmailWhenDone, bool PostAfterVerdict, string? Error,
     DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, DateTimeOffset? MediaDeletedAt,
     JsonDocument? Script, JsonDocument? Summary, JsonDocument? Verdict, bool SafetyFlag,
-    bool CanRetry, int? ExpectedSec, int? CourtCaseNo); // ExpectedSec: how long the last finished arguments of this source took, while it is still working
+    bool CanRetry, int? ExpectedSec, int? CourtCaseNo,
+    int ChunksReceived, int ChunksDone); // live recordings: pieces in, and pieces already turned into text // ExpectedSec: how long the last finished arguments of this source took, while it is still working
 
 public static class ArgumentEndpoints
 {
@@ -117,8 +118,7 @@ public static class ArgumentEndpoints
             return Results.Created($"/api/arguments/{arg.Id}", new ArgumentCreated(arg.Id, arg.Status.ToString()));
         }).RequireAuthorization(AuthEndpoints.VerifiedPolicy).Produces<ArgumentCreated>(StatusCodes.Status201Created);
         g.MapUploadEndpoints();
-        g.MapPost("/{id:guid}/chunks/{seq:int}", Todo);             // one 30-second live chunk
-        g.MapPost("/{id:guid}/stop", Todo);                         // end live recording, start final pass
+        g.MapRecordingEndpoints();
 
         g.MapGet("/", async (ClaimsPrincipal p, AppDbContext db) =>
         {
@@ -139,7 +139,8 @@ public static class ArgumentEndpoints
                     a.MessageCount, a.DurationSec, a.EmailWhenDone, a.PostAfterVerdict, a.Error, a.CreatedAt, a.DoneAt, a.MediaDeletedAt,
                     a.Result!.Script, a.Result.Summary, a.Result.Verdict, a.Result != null && a.Result.SafetyFlag,
                     a.Status == ArgumentStatus.Failed && a.Transcript != null, null,
-                    db.CourtCases.Where(c => c.ArgumentId == a.Id && c.Status != CaseStatus.Removed).Select(c => (int?)c.CaseNo).FirstOrDefault()))
+                    db.CourtCases.Where(c => c.ArgumentId == a.Id && c.Status != CaseStatus.Removed).Select(c => (int?)c.CaseNo).FirstOrDefault(),
+                    db.RecordingChunks.Count(c => c.ArgumentId == a.Id), db.RecordingChunks.Count(c => c.ArgumentId == a.Id && c.Status == "done")))
                 .SingleOrDefaultAsync(ct) is not { } details) return Results.NotFound();
             if (details.Status is nameof(ArgumentStatus.Done) or nameof(ArgumentStatus.Failed) or nameof(ArgumentStatus.Flagged)) return Results.Ok(details);
 

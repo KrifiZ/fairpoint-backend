@@ -14,22 +14,32 @@ public class MediaService(IConfiguration config)
         return Path.Combine(dir, name);
     }
 
-    // ffmpeg -> 16 kHz mono WAV, then the original is deleted at once.
-    public async Task<string> ExtractAudioAsync(Guid argumentId, string sourcePath, CancellationToken ct)
+    // ffmpeg -> 16 kHz mono 16-bit WAV, then the original is deleted at once.
+    public async Task<string> ExtractAudioAsync(Guid argumentId, string sourcePath, CancellationToken ct, string name = "audio.wav")
     {
-        var wav = PathFor(argumentId, "audio.wav");
-        var psi = new ProcessStartInfo("ffmpeg", ["-y", "-i", sourcePath, "-ar", "16000", "-ac", "1", wav])
-        {
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
+        var wav = PathFor(argumentId, name);
+        await FfmpegAsync(["-y", "-i", sourcePath, "-ar", "16000", "-ac", "1", "-sample_fmt", "s16", wav], ct);
+        File.Delete(sourcePath);
+        return wav;
+    }
+
+    // Live recording: the chunks' WAVs, in order, into one file. They share one format, so no re-encoding.
+    public async Task<string> JoinAsync(Guid argumentId, IReadOnlyList<string> wavs, CancellationToken ct)
+    {
+        var list = PathFor(argumentId, "chunks.txt");
+        await File.WriteAllLinesAsync(list, wavs.Select(w => $"file '{w.Replace("'", "'\\''")}'"), ct);
+        var joined = PathFor(argumentId, "audio.wav");
+        await FfmpegAsync(["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined], ct);
+        return joined;
+    }
+
+    static async Task FfmpegAsync(string[] args, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo("ffmpeg", args) { RedirectStandardError = true, UseShellExecute = false };
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg did not start");
         var stderr = await p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         if (p.ExitCode != 0) throw new InvalidOperationException($"ffmpeg failed ({p.ExitCode}): {stderr[^Math.Min(500, stderr.Length)..]}");
-
-        File.Delete(sourcePath);
-        return wav;
     }
 
     // ffmpeg's output: 16 kHz, mono, 16-bit, so 32,000 bytes a second (the header is a rounding error).
