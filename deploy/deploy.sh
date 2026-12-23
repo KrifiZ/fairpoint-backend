@@ -16,6 +16,20 @@ up() {
   docker compose run --rm --no-deps --entrypoint /app/efbundle api \
     --connection "Host=postgres;Database=fairpoint;Username=postgres;Password=$POSTGRES_PASSWORD"
   docker compose up -d --remove-orphans
+  restart_changed
+}
+
+# Config is bind-mounted, and a running container keeps the files it started with (a single-file mount even keeps
+# the old file after it's replaced). Restart a service when its files changed since the last deploy.
+restart_changed() {
+  for pair in nginx:deploy/nginx.conf backup:deploy/backup.sh grafana:deploy/grafana prometheus:deploy/prometheus.yml; do
+    svc=${pair%%:*} path=${pair#*:}
+    [ -e "$path" ] || continue
+    sum=$(find "$path" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+    if [ "$(cat ".config-$svc" 2>/dev/null)" != "$sum" ]; then
+      docker compose restart "$svc" && echo "$sum" > ".config-$svc"
+    fi
+  done
 }
 
 healthy() {
