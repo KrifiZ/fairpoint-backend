@@ -187,8 +187,7 @@ public static class ArgumentEndpoints
             return updated == 0 ? Results.NotFound() : Results.NoContent();
         });
 
-        g.MapGet("/{id:guid}/script.pdf", Todo);                    // Pro
-        g.MapGet("/{id:guid}/script.txt", Todo);                    // Pro
+        g.MapScriptExport(); // Pro
         // Removes everything the couple said or got back, including the court case and its votes, at once.
         g.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDbContext db, MediaService media, CancellationToken ct) =>
         {

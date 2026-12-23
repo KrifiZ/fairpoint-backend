@@ -119,7 +119,7 @@ The label is for display: the scores are given per criterion, not added up from 
 
 **Win rate.** It is shown as each person's share of the combined score, for example "Leo 81%, Maya 19%", with real names in the private view and Partner A / Partner B in the court. A gap under 5 points is shown as a draw. The summary is two or three sentences on what both wanted and how it went.
 
-**Verdict page actions.** Rename people (the stored speaker names), take it to the court, download the script (Pro, as PDF or text), and delete the argument. The page also shows when the source file was deleted, which comes from `media_deleted_at`.
+**Verdict page actions.** Rename people (the stored speaker names), take it to the court, download the script (Pro: a text file from the API, or a PDF saved from the browser's print of the script page, so the server needs no PDF library), and delete the argument. The page also shows when the source file was deleted, which comes from `media_deleted_at`.
 
 **Safety.** The verdict call also checks for threats, abuse, coercion or self-harm. If any are found, or Claude declines to judge the conversation, no winner or score is shown. The user sees a short, neutral message with support resources for their country, and the argument cannot be made public.
 
@@ -235,7 +235,7 @@ The quota is checked when an argument is created, before any processing cost, an
 | Price | €0 | €10 a month |
 | Arguments a month | 3 | 100 |
 | Upload length | 60 minutes for now, \[FREE MAX\] still to decide | 60 minutes for now, \[PRO MAX\] still to decide |
-| Script download | No | PDF and text |
+| Script download | No | Text file, and PDF through the browser's print |
 | Court cases at once | 2 for now (`Court:FreeOpenCases`), \[FREE CASES\] still to decide | Unlimited |
 | Argument history and trends | No | Yes |
 
