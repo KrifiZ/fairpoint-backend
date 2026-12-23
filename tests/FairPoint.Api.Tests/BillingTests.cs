@@ -82,6 +82,9 @@ public class BillingTests(ApiFactory api)
         api.Stripe.Subscriptions[sub] = (customer, "active", false, DateTimeOffset.UtcNow.AddDays(30));
         var forged = FakeStripe.Event("checkout.session.completed", new { id = "cs_1", @object = "checkout.session", customer, subscription = sub }, secret: "whsec_guessed");
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(forged)).StatusCode);
+        forged = FakeStripe.Event("checkout.session.completed", new { id = "cs_1", @object = "checkout.session", customer, subscription = sub });
+        forged.Headers.Remove("Stripe-Signature");
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(forged)).StatusCode);
         Assert.Equal(Plan.Free, await PlanAsync(id));
     }
 }

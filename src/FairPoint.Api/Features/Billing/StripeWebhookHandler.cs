@@ -19,12 +19,15 @@ public class StripeWebhookHandler(AppDbContext db, IStripeClient stripe, Notific
 
     public async Task<IResult> HandleAsync(HttpRequest request, CancellationToken ct)
     {
+        // The path is open to the internet: no signature (or no secret configured) is a 400, not Stripe.net's null crash.
+        var signature = request.Headers["Stripe-Signature"].ToString();
+        var secret = config["Stripe:WebhookSecret"];
+        if (signature.Length == 0 || string.IsNullOrEmpty(secret)) return Results.BadRequest();
         var json = await new StreamReader(request.Body).ReadToEndAsync(ct);
         Event evt;
         try
         {
-            evt = EventUtility.ConstructEvent(json, request.Headers["Stripe-Signature"], config["Stripe:WebhookSecret"],
-                throwOnApiVersionMismatch: false);
+            evt = EventUtility.ConstructEvent(json, signature, secret, throwOnApiVersionMismatch: false);
         }
         catch (StripeException)
         {
