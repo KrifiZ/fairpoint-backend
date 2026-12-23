@@ -61,13 +61,23 @@ jobs:
     concurrency: deploy
     permissions: { contents: read, packages: read, id-token: write }
     steps:
+      # Runs can finish out of order (a slow image build), and an older commit must not replace a newer one.
+      # ponytail: if the newer commit's run fails, nothing deploys until the next push.
+      - name: Skip if main has moved on
+        id: tip
+        run: |
+          tip=$(git ls-remote "https://github.com/${{ github.repository }}" refs/heads/main | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then echo "main is at $tip now, its own run deploys it"; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.tip.outputs.skip != 'true'
       - uses: tailscale/github-action@v4
+        if: steps.tip.outputs.skip != 'true'
         with:
           oauth-client-id: ${{ vars.TS_CLIENT_ID }}
           audience: ${{ vars.TS_AUDIENCE }}
           tags: tag:ci
       - name: Deploy
+        if: steps.tip.outputs.skip != 'true'
         env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}", SHA: "${{ github.sha }}" }
         run: |
           host=fairpoint@michalina
