@@ -484,3 +484,6 @@ $RECYCLE.BIN/
 # FairPoint
 .env
 .media/
+
+# Local database backups (deploy/backup.sh)
+backups/
