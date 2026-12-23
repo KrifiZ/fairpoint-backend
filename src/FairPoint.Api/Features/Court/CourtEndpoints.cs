@@ -48,6 +48,13 @@ public static class CourtEndpoints
     static readonly int[] Milestones = [100, 500, 1000];
     const int PageSize = 20;
 
+    // Each posting costs a Claude call, even when the name is refused, so a user gets six an hour. Form mistakes the
+    // API catches before that don't count. ponytail: in memory, per API instance, like the forgot-password limit.
+    static readonly System.Threading.RateLimiting.PartitionedRateLimiter<Guid> AnonymiseLimiter =
+        System.Threading.RateLimiting.PartitionedRateLimiter.Create<Guid, Guid>(user =>
+            System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(user, _ =>
+                new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromHours(1) }));
+
     record StoredVerdict(Scores Scores, List<Moment> Moments, WinRateResult WinRate);
     record CaseVerdict(WinRateResult WinRate, Dictionary<string, Dictionary<string, int>> Scores, List<Moment> Moments);
 
@@ -135,6 +142,9 @@ public static class CourtEndpoints
             var freeCases = cfg.GetValue("Court:FreeOpenCases", 2);
             if (plan == Plan.Free && await db.CourtCases.CountAsync(c => c.OwnerId == userId && c.Status == CaseStatus.Open, ct) >= freeCases)
                 return Problem(402, $"Free accounts can have {freeCases} cases in the court at once. Go Pro, or wait for one to close.");
+
+            using (var lease = AnonymiseLimiter.AttemptAcquire(userId))
+                if (!lease.IsAcquired) return Problem(429, "That's a lot of tries for one hour. Take a break and post again later.");
 
             var stored = JsonSerializer.Deserialize<StoredVerdict>(arg.Result.Verdict, JsonSerializerOptions.Web)!;
             var copy = new CourtCopy(arg.Result.Script.Deserialize<List<ScriptLine>>(JsonSerializerOptions.Web)!,

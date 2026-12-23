@@ -24,7 +24,7 @@ FairPoint is a web app where a couple records, uploads or pastes an argument and
 | Voting | Logged-in users only, one vote per account, final once cast. The crowd split and AI verdict unlock after voting |
 | Notifications | In-app bell and notifications page, plus email through Azure Communication Services, with per-type email switches |
 | Retention | Audio, video and raw chat text deleted right after processing; script and verdict kept until the user deletes them |
-| Plans | Free: 3 arguments a month. Pro: \[PRICE\] a month, \[PRO LIMIT\] arguments, longer uploads, script download, unlimited court cases, history and trends |
+| Plans | Free: 3 arguments a month. Pro: €10 a month, 100 arguments, longer uploads, script download, unlimited court cases, history and trends |
 | Payments | Stripe (assumed; the design doesn't name a provider) |
 
 ## Architecture
@@ -232,9 +232,9 @@ The quota is checked when an argument is created, before any processing cost, an
 
 |  | Free | Pro |
 | --- | --- | --- |
-| Price | $0 | \[PRICE\] a month |
-| Arguments a month | 3 | \[PRO LIMIT\] |
-| Upload length | \[FREE MAX\] | \[PRO MAX\] |
+| Price | €0 | €10 a month |
+| Arguments a month | 3 | 100 |
+| Upload length | 60 minutes for now, \[FREE MAX\] still to decide | 60 minutes for now, \[PRO MAX\] still to decide |
 | Script download | No | PDF and text |
 | Court cases at once | 2 for now (`Court:FreeOpenCases`), \[FREE CASES\] still to decide | Unlimited |
 | Argument history and trends | No | Yes |
@@ -318,7 +318,7 @@ The estimated cost is about €36 a month for the server plus about $0.06 per ar
 - CPU transcription speed is unmeasured, and it decides how many users one server can carry.
 - Diarization quality on two similar voices, or on phone recordings, may need the user to fix speaker names.
 - AI verdict fairness needs a test set of real (consented) arguments before launch.
-- Still open from the design: the Pro price, Pro and free limits (\[PRO LIMIT\], \[FREE MAX\], \[PRO MAX\], \[FREE CASES\]) and the payment provider (Stripe assumed). The vote-milestone and "close call" thresholds are also my defaults.
+- Decided in December 2026: Pro is €10 a month for 100 arguments; free stays at 3. Still open: upload length per plan (\[FREE MAX\], \[PRO MAX\]; 60 minutes for both until then) and free court cases at once (\[FREE CASES\]; 2 until then). Payment provider: Stripe. The vote-milestone and "close call" thresholds are also my defaults.
 
 **Build order**
 

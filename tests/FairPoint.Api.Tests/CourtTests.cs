@@ -192,6 +192,17 @@ public class CourtTests(ApiFactory api)
     }
 
     [Fact]
+    public async Task OnlySixPaidTriesAnHourButFormMistakesAreFree()
+    {
+        var (owner, email) = await api.SignUpAsync();
+        var id = await VerdictAsync(email);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync("/api/court/cases", Post(id, name: "ab"))).StatusCode); // free
+        for (var i = 0; i < 6; i++) // each one reaches Claude, and the name is refused
+            Assert.Equal((HttpStatusCode)422, (await owner.PostAsJsonAsync("/api/court/cases", Post(id, name: "Leo again"))).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await owner.PostAsJsonAsync("/api/court/cases", Post(id))).StatusCode);
+    }
+
+    [Fact]
     public async Task AFreeAccountHasTwoCasesOpenAtOnce()
     {
         var (owner, email) = await api.SignUpAsync();
