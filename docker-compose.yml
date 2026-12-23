@@ -70,9 +70,27 @@ services:
   node-exporter:
     restart: unless-stopped
     image: prom/node-exporter:v1.13.1
-    command: [--path.rootfs=/host]
+    # The textfile directory carries the backup job's last-success time to Prometheus.
+    command: [--path.rootfs=/host, --collector.textfile.directory=/textfile]
     pid: host
-    volumes: ["/:/host:ro"]
+    volumes: ["/:/host:ro", "backup-metrics:/textfile:ro"]
+
+  # Daily pg_dump, checked by restoring it (deploy/backup.sh). BACKUP_DIR is a folder on the server, for example a
+  # mounted backup disk; without it, dumps go to /opt/fairpoint/backups, on the same card as the database.
+  backup:
+    restart: unless-stopped
+    image: postgres:18
+    entrypoint: [sh, /backup.sh]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - ./deploy/backup.sh:/backup.sh:ro
+      - backup-metrics:/metrics
+    depends_on:
+      postgres: { condition: service_healthy }
 
   grafana:
     restart: unless-stopped
@@ -94,6 +112,7 @@ services:
     depends_on: [prometheus]
 
 volumes:
+  backup-metrics:
   media:
   models:
   keys:

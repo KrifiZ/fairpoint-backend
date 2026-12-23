@@ -104,3 +104,19 @@ groups:
         execErrState: Error
         annotations:
           summary: 'Prometheus cannot reach the API. Check `docker compose ps` on the server.'
+      - uid: backup-missing
+        title: No database backup for over a day
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: '(time() - max(fairpoint_backup_last_success_timestamp_seconds)) or vector(9999999)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [93600] } }] }
+        for: 0s
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: 'The last good backup was {{ humanizeDuration $values.A.Value }} ago. On the server: docker compose logs backup'

@@ -521,6 +521,94 @@
      "mode": "multi"
     }
    }
+  },
+  {
+   "id": 10,
+   "type": "stat",
+   "title": "Last good backup",
+   "gridPos": {
+    "x": 0,
+    "y": 10,
+    "w": 4,
+    "h": 3
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "time() - max(fairpoint_backup_last_success_timestamp_seconds)"
+    }
+   ],
+   "description": "Written and restored by deploy/backup.sh. Alert after 26 hours.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "noValue": "–",
+     "decimals": 1,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#338ced"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "colorMode": "none",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "stat",
+   "title": "Backup size",
+   "gridPos": {
+    "x": 4,
+    "y": 10,
+    "w": 4,
+    "h": 3
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(fairpoint_backup_size_bytes)"
+    }
+   ],
+   "description": "The newest dump, in BACKUP_DIR on the server.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0,
+     "noValue": "–",
+     "decimals": 1,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#338ced"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "colorMode": "none",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   }
   }
  ]
 }
