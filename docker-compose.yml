@@ -28,6 +28,7 @@ services:
       Email__From: ${SMTP_FROM:-hello@fairpoint.app}
       Stripe__SecretKey: ${STRIPE_SECRET_KEY}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET}
+      Stripe__PriceId: ${STRIPE_PRICE_ID:-}
       Auth__Google__ClientId: ${GOOGLE_CLIENT_ID}
       Auth__Google__ClientSecret: ${GOOGLE_CLIENT_SECRET}
     volumes: [media:/data/media, keys:/data/keys]

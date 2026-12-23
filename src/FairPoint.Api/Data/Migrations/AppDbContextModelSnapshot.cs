@@ -481,6 +481,10 @@ namespace FairPoint.Api.Data.Migrations
                     b.HasKey("UserId")
                         .HasName("pk_subscriptions");
 
+                    b.HasIndex("StripeCustomerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_subscriptions_stripe_customer_id");
+
                     b.ToTable("subscriptions", (string)null);
                 });
 
