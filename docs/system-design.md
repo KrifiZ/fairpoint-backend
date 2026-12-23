@@ -300,7 +300,7 @@ The estimated cost is about €36 a month for the server plus about $0.06 per ar
 
 **Security and privacy**
 
-- HTTPS only. For now the server is a Raspberry Pi 5 at home and FairPoint is private: `tailscale serve` ends HTTPS with a tailnet certificate and reaches nginx on 127.0.0.1, so only devices in the tailnet can open it and no port is open to the internet. On a VPS later, nginx gets Let's Encrypt certificates from certbot instead. Audio and video are kept on disk only while processing and deleted after, including on failure (a cleanup job removes anything older than 24 hours).
+- HTTPS only. For now the server is a Raspberry Pi 5 at home and FairPoint is private: `tailscale serve` ends HTTPS with a tailnet certificate and reaches nginx on 127.0.0.1, so only devices in the tailnet can open it and no port is open to the internet. The one public path is Stripe's webhook: Tailscale Funnel serves `/api/webhooks/stripe` alone on port 8443 (every other path there is a 404), and the API accepts only events signed with the endpoint's secret. On a VPS later, nginx gets Let's Encrypt certificates from certbot instead. Audio and video are kept on disk only while processing and deleted after, including on failure (a cleanup job removes anything older than 24 hours).
 - The database is encrypted at rest on the volume and backed up nightly off-site. Users can delete an argument fully at any time.
 - Rate limits apply on login, upload and voting. Each user can access only their own arguments.
 - Transcripts are sent to the AI provider for analysis. The privacy policy must say so, and data processing terms should be checked before launch.
