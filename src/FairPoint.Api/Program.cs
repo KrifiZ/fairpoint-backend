@@ -137,7 +137,8 @@ builder.Services.AddMemoryCache(); // the court owner page's hour-by-hour chart
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddSingleton<EmailSender>();
 builder.Services.AddScoped<StripeWebhookHandler>();
-Stripe.StripeConfiguration.ApiKey = cfg["Stripe:SecretKey"];
+// One client for the app, so tests can swap in a fake Stripe.
+builder.Services.AddSingleton<Stripe.IStripeClient>(new Stripe.StripeClient(cfg["Stripe:SecretKey"] is { Length: > 0 } key ? key : "sk_unset"));
 
 var app = builder.Build();
 

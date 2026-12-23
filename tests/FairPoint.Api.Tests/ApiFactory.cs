@@ -22,6 +22,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public FakeClaude Claude { get; } = new();
     public FakeStt Stt { get; } = new();
+    public FakeStripe Stripe { get; } = new();
     public CapturedEmails Emails => (CapturedEmails)Services.GetRequiredService<FairPoint.Api.Features.Notifications.EmailSender>();
     public string MediaPath { get; } = Path.Combine(Path.GetTempPath(), $"fairpoint-tests-{Guid.NewGuid():N}");
 
@@ -42,9 +43,13 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             s.AddSingleton(Claude.Client()); // nor spend money on Claude
             s.AddSingleton<FairPoint.Api.Features.Notifications.EmailSender, CapturedEmails>(); // nor send email
+            s.AddSingleton<global::Stripe.IStripeClient>(new global::Stripe.StripeClient("sk_test_fake",
+                httpClient: new global::Stripe.SystemNetHttpClient(new HttpClient(Stripe)))); // nor charge anyone
             s.AddHttpClient<SpeechToTextClient>().ConfigurePrimaryHttpMessageHandler(() => Stt).SetHandlerLifetime(Timeout.InfiniteTimeSpan);
         });
         builder.UseSetting("Storage:MediaPath", MediaPath);
+        builder.UseSetting("Stripe:WebhookSecret", FakeStripe.WebhookSecret);
+        builder.UseSetting("Stripe:PriceId", "price_test");
     }
 
     // Registers through the API; https because the session cookie is Secure.

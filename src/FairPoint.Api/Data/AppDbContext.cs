@@ -64,7 +64,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.Type).HasConversion<string>();
         });
         b.Entity<NotificationSettings>().HasKey(x => x.UserId);
-        b.Entity<Subscription>().HasKey(x => x.UserId);
+        b.Entity<Subscription>(e =>
+        {
+            e.HasKey(x => x.UserId);
+            e.HasIndex(x => x.StripeCustomerId).IsUnique(); // webhooks find the user by Stripe customer
+        });
         b.Entity<User>().Property(x => x.Plan).HasConversion<string>();
     }
 }

@@ -35,6 +35,14 @@ public static class EmailTemplates
     public static Email QuotaReached(int limit, string pricingUrl) => new("You've used your free arguments this month",
         Layout(P($"That was your last of {limit} free arguments this month. They come back on the 1st.") + Button("See Pro", pricingUrl), null));
 
+    public static Email ProActive(string renews, string accountUrl) => new("You're Pro now",
+        Layout(P($"Payment received, thank you. You have 100 arguments a month, script downloads and as many court cases as you like. Pro renews on {Encode(renews)}.")
+            + Button("Your account", accountUrl), "Stripe sends the receipt. You can cancel any time from your account page."));
+
+    public static Email PaymentFailed(string accountUrl) => new("Your Pro payment didn't go through",
+        Layout(P("We couldn't take this month's Pro payment. Stripe will try again over the next few days; to keep Pro, check the card on your account.")
+            + Button("Update the card", accountUrl), null));
+
     public static Email VerdictReady(string link, string settingsUrl) => new("Your verdict is ready",
         Layout(P("FairPoint has finished reading your argument.") + Button("See the verdict", link), Switch(settingsUrl)));
 
